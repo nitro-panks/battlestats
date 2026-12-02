@@ -4889,6 +4889,34 @@
                 "contribution-rating-shipped",
                 "contribution-rating-abandoned"
             ]
+        },
+        "agents/runbooks/runbook-wg-invalid-ip-per-connection-2026-12-02.md": {
+            "kind": "runbook",
+            "status": "active",
+            "lifecycle": "dated-active",
+            "section": "operations",
+            "owner": "platform",
+            "aliases": [
+                "INVALID_IP_ADDRESS",
+                "wg 407 invalid ip",
+                "asia recapture aborted invalid ip",
+                "asia observation coverage collapse",
+                "100.66.108.59"
+            ],
+            "tags": [
+                "wargaming",
+                "upstream",
+                "asia",
+                "api-client",
+                "keep-alive",
+                "retry",
+                "ops-alert",
+                "observation-floor",
+                "recapture"
+            ],
+            "archive_on": [
+                "wg-asia-edge-fault-resolved-and-retry-removed"
+            ]
         }
     }
 }

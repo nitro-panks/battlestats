@@ -27,6 +27,9 @@ BASE_URL = os.getenv(
 APP_ID = os.getenv("WG_APP_ID")
 REQUEST_TIMEOUT_SECONDS = int(os.getenv("WG_REQUEST_TIMEOUT_SECONDS", "20"))
 RETRY_TOTAL = int(os.getenv("WG_API_RETRY_TOTAL", "2"))
+# Extra attempts, each on a FRESH connection, when WG answers 407
+# INVALID_IP_ADDRESS. See _fetch_payload.
+INVALID_IP_RETRIES = int(os.getenv("WG_INVALID_IP_RETRIES", "4"))
 
 
 @lru_cache(maxsize=1)
@@ -56,6 +59,52 @@ def get_base_url(realm: str = DEFAULT_REALM) -> str:
     return REALM_BASE_URLS.get(realm, REALM_BASE_URLS[DEFAULT_REALM])
 
 
+def _is_invalid_ip(payload: Any) -> bool:
+    if not isinstance(payload, dict) or payload.get("status") == "ok":
+        return False
+    return (payload.get("error") or {}).get("message") == "INVALID_IP_ADDRESS"
+
+
+def _fetch_payload(url: str, params: Dict[str, Any], clean_endpoint: str) -> Any:
+    """GET + JSON-decode one WG call. Raises exactly what a bare
+    ``session.get`` / ``raise_for_status`` / ``.json()`` would.
+
+    Retries 407 INVALID_IP_ADDRESS on a fresh connection. Measured
+    2026-12-02 (onset 2026-11-26): the ASIA edge answered ~63% of new
+    connections with INVALID_IP_ADDRESS, reporting our source as a
+    carrier-NAT address inside WG's own network (100.66.108.59) instead
+    of the droplet. The verdict is PER CONNECTION and fully sticky: 8 of
+    8 requests on one keep-alive connection share it. Our pooled session
+    therefore turned one bad draw into an unbroken run of failures (asia
+    floor wg_failed ~96%, recapture aborting on 10 consecutive chunks).
+    Dropping the pool and redrawing is the only retry that can succeed;
+    a good connection then stays pooled, so the steady-state cost is
+    small. A genuine whitelist mismatch costs INVALID_IP_RETRIES extra
+    calls and then surfaces unchanged.
+    """
+    from warships.api.rate_limiter import acquire as _wg_rate_limit_acquire
+
+    attempt = 0
+    while True:
+        response = _get_session().get(
+            url, params=params, timeout=REQUEST_TIMEOUT_SECONDS)
+        response.raise_for_status()
+        payload = response.json()
+        if not _is_invalid_ip(payload):
+            if attempt:
+                logger.warning(
+                    "WG INVALID_IP_ADDRESS on '%s' cleared on fresh "
+                    "connection (retry %d)", clean_endpoint, attempt)
+            return payload
+        if attempt >= INVALID_IP_RETRIES:
+            return payload
+        attempt += 1
+        # Session.close() clears the adapters' pools; the session itself
+        # stays usable and reconnects on the next request.
+        _get_session().close()
+        _wg_rate_limit_acquire()
+
+
 def _request_api_payload(endpoint: str, params: Dict[str, Any], realm: str = DEFAULT_REALM) -> Optional[Dict[str, Any]]:
     if not APP_ID:
         logger.error("WG_APP_ID environment variable is not set")
@@ -74,13 +123,8 @@ def _request_api_payload(endpoint: str, params: Dict[str, Any], realm: str = DEF
     _wg_rate_limit_acquire()
 
     try:
-        response = _get_session().get(
-            base_url + clean_endpoint,
-            params=clean_params,
-            timeout=REQUEST_TIMEOUT_SECONDS,
-        )
-        response.raise_for_status()
-        payload = response.json()
+        payload = _fetch_payload(
+            base_url + clean_endpoint, clean_params, clean_endpoint)
     except requests.RequestException as error:
         logger.error("HTTP request failed for endpoint '%s': %s",
                      clean_endpoint, error)
@@ -151,13 +195,8 @@ def make_api_request_typed(endpoint: str, params: Dict[str, Any], realm: str = D
     _wg_rate_limit_acquire()
 
     try:
-        response = _get_session().get(
-            base_url + clean_endpoint,
-            params=clean_params,
-            timeout=REQUEST_TIMEOUT_SECONDS,
-        )
-        response.raise_for_status()
-        payload = response.json()
+        payload = _fetch_payload(
+            base_url + clean_endpoint, clean_params, clean_endpoint)
     except requests.RequestException as error:
         logger.error("HTTP request failed for endpoint '%s': %s", clean_endpoint, error)
         return None, "TRANSPORT_ERROR"
