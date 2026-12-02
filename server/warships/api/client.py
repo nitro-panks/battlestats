@@ -29,7 +29,7 @@ REQUEST_TIMEOUT_SECONDS = int(os.getenv("WG_REQUEST_TIMEOUT_SECONDS", "20"))
 RETRY_TOTAL = int(os.getenv("WG_API_RETRY_TOTAL", "2"))
 # Extra attempts, each on a FRESH connection, when WG answers 407
 # INVALID_IP_ADDRESS. See _fetch_payload.
-INVALID_IP_RETRIES = int(os.getenv("WG_INVALID_IP_RETRIES", "4"))
+INVALID_IP_RETRIES = int(os.getenv("WG_INVALID_IP_RETRIES", "6"))
 
 
 @lru_cache(maxsize=1)

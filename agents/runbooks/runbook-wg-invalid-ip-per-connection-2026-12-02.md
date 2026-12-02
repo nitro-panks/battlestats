@@ -26,9 +26,13 @@ Our client holds one pooled `requests.Session` per process. One bad draw therefo
 
 ## Mitigation
 
-`_fetch_payload` treats `INVALID_IP_ADDRESS` as a reason to call `Session.close()` (clears the pool; the session stays usable) and retry on a fresh connection, at most `WG_INVALID_IP_RETRIES` times (code default 4; not pinned in prod as of 2026-12-02), taking one rate-limit token per attempt. At 63% bad, five draws succeed about 90% of the time; a good connection then stays pooled, so the steady-state extra call volume is small. Every other WG error and every success takes the old path untouched.
+`_fetch_payload` treats `INVALID_IP_ADDRESS` as a reason to call `Session.close()` (clears the pool; the session stays usable) and retry on a fresh connection, at most `WG_INVALID_IP_RETRIES` times (code default 6; not pinned in prod as of 2026-12-02), taking one rate-limit token per attempt. At 63% bad, seven draws succeed about 96% of the time; a good connection then stays pooled, so the steady-state extra call volume is small. Every other WG error and every success takes the old path untouched.
 
 A recovered call logs `WG INVALID_IP_ADDRESS on '<endpoint>' cleared on fresh connection (retry N)`. Count those to see whether the upstream fault persists.
+
+### Two WG request paths, and v5.13.7 patched the wrong one first
+
+`server/warships/clan_crawl.py::_api_get` is a second WG client. It carries the bulk traffic: the observation floor, recapture, the active-player snapshot and the clan crawl all reach WG through it, and it logs `API error for <endpoint>` (the `api/client.py` path logs `Error in response for endpoint`). It used a bare `requests.get`, so every call drew a fresh connection and failed independently at 63%; a `clans/list/` page's 4 attempts all failed 16% of the time, which no multi-page asia pass survives. v5.13.7 patched only `api/client.py`, and the 22:00 UTC asia crawl aborted again on page 13. v5.13.8 routes `_api_get` through the same `_fetch_payload`, which also gives it a pooled connection for the first time. **Read the log message to know which path failed before concluding a fix did or did not work.**
 
 ## If it fires again
 

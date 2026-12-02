@@ -60,3 +60,18 @@ def test_untyped_path_retries_too():
     result, session, _ = _run([BAD, OK], fn=client.make_api_request)
     assert result == {"x": 1}
     assert session.close.call_count == 1
+
+
+def test_clan_crawl_api_get_shares_the_retrying_fetch():
+    """clan_crawl._api_get carries the floor, recapture and crawl traffic;
+    v5.13.7 patched only api.client and left this path on bare requests.get."""
+    from warships import clan_crawl
+
+    session = _session([BAD, BAD, OK])
+    with patch.object(client, "_get_session", return_value=session), \
+            patch("warships.api.rate_limiter.acquire"):
+        body = clan_crawl._api_get("clans/list/", {"page_no": 1},
+                                   realm="asia", request_delay=0)
+    assert body == OK
+    assert session.get.call_count == 3
+    assert session.close.call_count == 2

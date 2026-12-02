@@ -11,7 +11,7 @@ import requests
 from django.conf import settings as django_settings
 from django.core.cache import cache
 
-from warships.api.client import DEFAULT_REALM, get_base_url
+from warships.api.client import DEFAULT_REALM, _fetch_payload, get_base_url
 from warships.models import Clan, Player
 from warships.player_records import BlockedAccountError, get_or_create_canonical_player
 
@@ -246,13 +246,12 @@ def _api_get(endpoint: str, params: Dict, realm: str = DEFAULT_REALM, request_de
     params["application_id"] = APP_ID
     base_url = get_base_url(realm)
     try:
-        resp = requests.get(
-            base_url + endpoint,
-            params=params,
-            timeout=REQUEST_TIMEOUT,
-        )
-        resp.raise_for_status()
-        body = resp.json()
+        # Shared pooled session + fresh-connection retry on WG's
+        # per-connection 407 INVALID_IP_ADDRESS. A bare requests.get drew a
+        # new connection per call, so at the measured 63% bad-connection
+        # rate a page's 4 attempts all failed 16% of the time and no asia
+        # pass could finish: runbook-wg-invalid-ip-per-connection-2026-12-02.md
+        body = _fetch_payload(base_url + endpoint, params, endpoint)
     except requests.RequestException as exc:
         log.error("Request failed for %s: %s", endpoint, exc)
         return None
@@ -260,8 +259,9 @@ def _api_get(endpoint: str, params: Dict, realm: str = DEFAULT_REALM, request_de
         log.error("Bad JSON from %s: %s", endpoint, exc)
         return None
 
-    if body.get("status") != "ok":
-        log.error("API error for %s: %s", endpoint, body.get("error"))
+    if not isinstance(body, dict) or body.get("status") != "ok":
+        log.error("API error for %s: %s", endpoint,
+                  body.get("error") if isinstance(body, dict) else body)
         return None
 
     return body
