@@ -1,7 +1,7 @@
 # Runbook: Deleted Account Purge (GDPR / WG Account Deletion Request)
 
 **Created**: 2026-03-30
-**Last executed**: 2026-11-01 (eighth batch — see "Execution Results" section)
+**Last executed**: 2026-12-03 (ninth batch — see "Execution Results" section)
 **Status**: Recurring — tooling deployed v1.2.13; executed 2026-03-30 (11,839 IDs / 0 found), 2026-04-30 (9,723 IDs / 14 found), 2026-05-30 (9,729 IDs / 79 found), 2026-07-01 (9,822 IDs / 85 found), 2026-07-30 (9,238 IDs / 129 found), 2026-08-31 (12,817 IDs / 136 found), 2026-10-06 (10,533 IDs / 158 found), and 2026-11-01 (10,270 IDs / 125 found), responses sent to Wargaming after each batch. Expect future batches at irregular cadence.
 
 ## Context
@@ -602,6 +602,67 @@ Live run matched the dry run exactly on `found_in_db` and every row count (the d
 Blocklist total 83,971 = 73,701 (after 2026-10-06) + 10,270: no ID in this batch had been blocklisted before.
 
 **Transcript**: `/opt/battlestats-server/shared/purge/purge_transcript_20261101.jsonl` on the droplet (10,271 lines), alongside the 2026-10-01 transcript. The staged zip was removed from `/tmp` afterwards.
+
+**Response**: Gmail draft created via mailcap (`gmail_create_draft`, threaded to the request, addressed to `noreply@wargaming.net`). Source email marked read and archived.
+
+---
+
+## Execution Results (2026-12-03)
+
+Source: WG data-protection email received 2026-12-02 00:23 UTC (Gmail message `1a23422aa479123e`, subject "Wargaming.net Data Deletion Request", from `noreply@wargaming.net`). Same envelope and body text as prior batches. Processed 2026-12-03, one day after receipt. The CSV contained 10,738 lines, i.e. 10,737 account IDs plus the header; all unique, all numeric.
+
+**Retrieval**: mailcap `gmail_save_attachment` with `part_id` (taken from `gmail_get_message format=full include_attachments=true`), straight to `deleted/deleted_accounts_20261202.zip`. This is one call and replaces the mbox export + MIME walk. The prior batch's zip (`deleted_accounts_20261101.zip`) was still on disk; the 2026-11-01 reply was confirmed in Sent, so it was removed first.
+
+**Schema re-verification**: the same 8 reverse relations on `Player` (Snapshot, PlayerExplorerSummary, HotPlayer, PlayerAchievementStat, BattleObservation, BattleEvent, PlayerDailyShipStats, ShipTopPlayerSnapshot), all `CASCADE`. Bare integer references unchanged: `Clan.leader_id`, `EntityVisitEvent.entity_id`, `EntityVisitDaily.entity_id` (all handled by the command) and `DeletedAccount.account_id`. No drift since 2026-11-01.
+
+**Pre-flight (read-only)**: `purge_deleted_accounts --dry-run` against the cloud DB. Predicted 120/10,737 found, 10,737 to blocklist, 0 already blocklisted.
+
+Match distribution: 63 EU, 39 ASIA, 18 NA. 13 of 120 were clan members; 4 clans had a matched ID as `leader_id` (nulled). Battle volume: 83 had <250 lifetime PvP battles, 20 had 250-999, 17 had >=1,000. Last-battle dates spanned 2019-03-30 to **2026-11-11** (0 null); the most recent was active 22 days before the purge, inside the 105-day battle-history retention window.
+
+**Execution** (on the droplet, under the CLAUDE.md autonomy grant): the playbook step 5 commands, transcript at `shared/purge/purge_transcript_20261202.jsonl`.
+
+```json
+{
+  "total_ids": 10737,
+  "found_in_db": 120,
+  "not_found": 10617,
+  "total_player_rows": 120,
+  "total_snapshot_rows": 772,
+  "total_achievement_rows": 0,
+  "total_explorer_rows": 107,
+  "total_visit_event_rows": 0,
+  "total_visit_daily_rows": 0,
+  "total_cache_keys_deleted": 0,
+  "total_clan_leaders_nulled": 4,
+  "blocked": 10737
+}
+```
+
+Live run matched the dry run exactly on `found_in_db` and every row count (the dry run's 960 cache keys is the 120 x 8 template estimate; 0 live keys existed). Trend: 0 → 14 → 79 → 85 → 129 → 136 → 158 → 125 → **120**.
+
+**Post-purge verification**:
+```json
+{
+  "ids": 10737,
+  "players_remaining": 0,
+  "blocklisted_for_batch": 10737,
+  "blocklist_total": 94708,
+  "visit_events_remaining": 0,
+  "visit_daily_remaining": 0,
+  "clan_leaders_remaining": 0,
+  "snapshots_remaining": 0,
+  "explorer_remaining": 0,
+  "hot_players_remaining": 0,
+  "battle_observations_remaining": 0,
+  "battle_events_remaining": 0,
+  "daily_ship_stats_remaining": 0,
+  "ship_top_player_snapshots_remaining": 0
+}
+```
+
+Blocklist total 94,708 = 83,971 (after 2026-11-01) + 10,737: no ID in this batch had been blocklisted before.
+
+**Transcript**: `/opt/battlestats-server/shared/purge/purge_transcript_20261202.jsonl` on the droplet (10,738 lines), alongside the 2026-10-01 and 2026-11-01 transcripts. The staged zip was removed from `/tmp` afterwards.
 
 **Response**: Gmail draft created via mailcap (`gmail_create_draft`, threaded to the request, addressed to `noreply@wargaming.net`). Source email marked read and archived.
 
