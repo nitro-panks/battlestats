@@ -19,8 +19,9 @@ loglevel = "info"
 # synchronous WG call on the cold-lookup path). Set to 25s — just ABOVE nginx's
 # proxy_read_timeout (20s), so nginx sheds the client with a clean 504 first and
 # this fires only as worker cleanup, avoiding the 502 that a mid-request worker
-# kill produces. Under the implicit 30s default; comfortably above the bounded
-# request-thread WG timeout (~13.5s worst case incl. adapter retries). Tunable.
+# kill produces. Under the implicit 30s default; above the request-thread WG
+# budget (WG_REQUEST_THREAD_BUDGET_SECONDS, 12s) that warships.api.client
+# enforces on the cold player lookup. Tunable.
 timeout = int(os.getenv("GUNICORN_TIMEOUT_SECONDS", "25"))
 
 

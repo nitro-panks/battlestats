@@ -75,3 +75,59 @@ def test_clan_crawl_api_get_shares_the_retrying_fetch():
     assert body == OK
     assert session.get.call_count == 3
     assert session.close.call_count == 2
+
+
+# --- wg_request_budget: a wall-clock ceiling for request threads (2026-12-16)
+
+def _budget_run(payloads, seconds):
+    session = _session(payloads)
+    with patch.object(client, "APP_ID", "k"), \
+            patch.object(client, "_get_budget_session", return_value=session), \
+            patch.object(client, "_get_session") as unbudgeted, \
+            patch("warships.api.rate_limiter.acquire"), \
+            client.wg_request_budget(seconds):
+        result = client.make_api_request(
+            "account/info/", {"account_id": 1}, realm="asia")
+    return result, session, unbudgeted
+
+
+def test_budget_clamps_timeout_and_uses_the_no_retry_session():
+    result, session, unbudgeted = _budget_run([OK], seconds=5)
+    assert result == {"x": 1}
+    unbudgeted.assert_not_called()
+    connect, read = session.get.call_args.kwargs["timeout"]
+    assert connect <= client.BUDGET_CONNECT_TIMEOUT_SECONDS
+    assert 0 < read <= 5
+
+
+def test_exhausted_budget_fails_fast_without_touching_the_network():
+    result, session, _ = _budget_run([OK], seconds=0)
+    assert result is None
+    session.get.assert_not_called()
+
+
+def test_invalid_ip_redraws_stop_at_the_deadline():
+    session = _session([BAD] * 10)
+    clock = iter([0.0, 1.0, 2.0, 99.0, 99.0, 99.0])
+    with patch.object(client, "APP_ID", "k"), \
+            patch.object(client, "_get_budget_session", return_value=session), \
+            patch("warships.api.rate_limiter.acquire"), \
+            patch.object(client.time, "monotonic", side_effect=lambda: next(clock)), \
+            client.wg_request_budget(10):
+        result = client.make_api_request(
+            "account/info/", {"account_id": 1}, realm="asia")
+    assert result is None
+    assert session.get.call_count == 2
+
+
+def test_budget_is_scoped_and_nested_blocks_keep_the_earlier_deadline():
+    assert client._budget_remaining() is None
+    with client.wg_request_budget(5):
+        with client.wg_request_budget(500):
+            assert client._budget_remaining() <= 5
+    assert client._budget_remaining() is None
+
+
+def test_unbudgeted_calls_keep_the_retrying_session_and_flat_timeout():
+    result, session, _ = _run([OK])
+    assert session.get.call_args.kwargs["timeout"] == client.REQUEST_TIMEOUT_SECONDS

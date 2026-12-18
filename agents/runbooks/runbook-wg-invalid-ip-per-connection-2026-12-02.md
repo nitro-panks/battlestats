@@ -44,3 +44,12 @@ A recovered call logs `WG INVALID_IP_ADDRESS on '<endpoint>' cleared on fresh co
 ## Verification
 
 Tests: `server/warships/tests/test_api_client_invalid_ip_retry.py`. Live: 60 calls through the close-and-retry loop against asia returned 60 ok; 6 fresh sessions without it returned 30 of 60.
+
+## Addendum 2026-12-18: the redraw loop needed a deadline on request threads (v5.13.12)
+
+The retry above is unbounded in time: up to seven draws per call, each allowed the 20s `WG_REQUEST_TIMEOUT_SECONDS` and three adapter attempts. That is acceptable in a Celery task and not on a gunicorn request thread. On 2026-12-16, 10:16-16:01 UTC, WG answered `INVALID_IP_ADDRESS` on all three realms (144 occurrences in the gunicorn journal against 1-2 on each neighbouring day). The first-visit path in `PlayerViewSet.get_object` makes four or more sequential WG calls (`account/list`, `account/info`, `clans/accountinfo`, `ships/badges`); 19 such requests exceeded the 25s gunicorn timeout and returned empty-body 500s. Every stack ended in an SSL socket read inside `_fetch_payload`: 9 in `ships/badges`, 9 in `clans/accountinfo`, 1 in `account/info`. The ops digest fired `gunicorn_worker_timeouts` on 12-16 (2) and 12-17 (17); both mails are this one episode.
+
+Remedy: `wg_request_budget()` in `server/warships/api/client.py`, entered by `get_object`. Default 12s (`WG_REQUEST_THREAD_BUDGET_SECONDS`). Within it the per-call timeout is clamped to the time remaining, the adapter does not retry, and the redraw loop stops at the deadline. An exhausted budget surfaces as `requests.Timeout`, which callers already treat as "upstream returned no data". Background paths are untouched.
+
+How to read a recurrence: `gunicorn_worker_timeouts` with `/api/player/<name>/` paths should no longer follow a WG episode. If it does, read the killed worker's stack; a frame outside `warships/api/client.py` means a different blocker, and a frame inside it means a WG call site that is not under a budget.
+

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+import threading
+import time
 from functools import lru_cache
 from typing import Any, Dict, Optional
 
@@ -30,6 +33,49 @@ RETRY_TOTAL = int(os.getenv("WG_API_RETRY_TOTAL", "2"))
 # Extra attempts, each on a FRESH connection, when WG answers 407
 # INVALID_IP_ADDRESS. See _fetch_payload.
 INVALID_IP_RETRIES = int(os.getenv("WG_INVALID_IP_RETRIES", "6"))
+# Wall-clock ceiling on ALL WG work done inside one wg_request_budget()
+# block. Sized under nginx's proxy_read_timeout (20s) and gunicorn's worker
+# timeout (25s) with room left for the DB work around it. See
+# wg_request_budget.
+REQUEST_THREAD_BUDGET_SECONDS = float(
+    os.getenv("WG_REQUEST_THREAD_BUDGET_SECONDS", "12"))
+BUDGET_CONNECT_TIMEOUT_SECONDS = 3.05
+
+_budget = threading.local()
+
+
+@contextlib.contextmanager
+def wg_request_budget(seconds: Optional[float] = None):
+    """Bound the total wall-clock time WG calls may take in this thread.
+
+    REQUEST_TIMEOUT_SECONDS is per socket operation and per attempt, so it
+    bounds nothing a request thread cares about: one first-visit player
+    hydrate makes four or more sequential WG calls, each allowed 20s, three
+    adapter attempts and seven INVALID_IP redraws. On 2026-12-16 a WG
+    INVALID_IP_ADDRESS episode (144 in gunicorn against 1-2 on a normal day)
+    pushed 19 such hydrates past the 25s gunicorn timeout: 19 empty-body
+    500s, every one a worker killed while blocked in a WG socket read.
+
+    Inside this block every call's timeout is clamped to the time left, the
+    adapter does not retry, and a call that starts after the deadline raises
+    requests.Timeout without touching the network. Callers already treat a
+    RequestException as "upstream returned no data", so an exhausted budget
+    degrades exactly like a WG outage does. Nested blocks keep the earlier
+    deadline. Background tasks never enter one and are unaffected.
+    """
+    previous = getattr(_budget, "deadline", None)
+    deadline = time.monotonic() + (
+        REQUEST_THREAD_BUDGET_SECONDS if seconds is None else seconds)
+    _budget.deadline = deadline if previous is None else min(previous, deadline)
+    try:
+        yield
+    finally:
+        _budget.deadline = previous
+
+
+def _budget_remaining() -> Optional[float]:
+    deadline = getattr(_budget, "deadline", None)
+    return None if deadline is None else deadline - time.monotonic()
 
 
 @lru_cache(maxsize=1)
@@ -53,6 +99,34 @@ def _get_session() -> requests.Session:
         "Accept": "application/json",
     })
     return session
+
+
+@lru_cache(maxsize=1)
+def _get_budget_session() -> requests.Session:
+    """Session for calls under wg_request_budget: no adapter retries, so the
+    clamped timeout is the true bound on one call."""
+    session = requests.Session()
+    adapter = HTTPAdapter(max_retries=0)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    session.headers.update({
+        "User-Agent": "battlestats/1.0",
+        "Accept": "application/json",
+    })
+    return session
+
+
+def _session_and_timeout(clean_endpoint: str):
+    remaining = _budget_remaining()
+    if remaining is None:
+        return _get_session(), REQUEST_TIMEOUT_SECONDS
+    if remaining <= 0:
+        raise requests.Timeout(
+            f"WG request-thread budget exhausted before '{clean_endpoint}'")
+    return _get_budget_session(), (
+        min(BUDGET_CONNECT_TIMEOUT_SECONDS, remaining),
+        min(REQUEST_TIMEOUT_SECONDS, remaining),
+    )
 
 
 def get_base_url(realm: str = DEFAULT_REALM) -> str:
@@ -86,8 +160,8 @@ def _fetch_payload(url: str, params: Dict[str, Any], clean_endpoint: str) -> Any
 
     attempt = 0
     while True:
-        response = _get_session().get(
-            url, params=params, timeout=REQUEST_TIMEOUT_SECONDS)
+        session, timeout = _session_and_timeout(clean_endpoint)
+        response = session.get(url, params=params, timeout=timeout)
         response.raise_for_status()
         payload = response.json()
         if not _is_invalid_ip(payload):
@@ -101,7 +175,7 @@ def _fetch_payload(url: str, params: Dict[str, Any], clean_endpoint: str) -> Any
         attempt += 1
         # Session.close() clears the adapters' pools; the session itself
         # stays usable and reconnects on the next request.
-        _get_session().close()
+        session.close()
         _wg_rate_limit_acquire()
 
 

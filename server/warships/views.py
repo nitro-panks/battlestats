@@ -345,6 +345,15 @@ class PlayerViewSet(viewsets.ModelViewSet):
         return None, requested_realm
 
     def get_object(self):
+        # A first-visit player is resolved and hydrated from WG on this
+        # thread. Bound the whole of it: past the budget the WG calls fail
+        # fast and the page serves what was stored, instead of the worker
+        # being killed at 25s with an empty-body 500 (2026-12-16).
+        from warships.api.client import wg_request_budget
+        with wg_request_budget():
+            return self._get_object_within_wg_budget()
+
+    def _get_object_within_wg_budget(self):
         realm = _get_realm(self.request)
         lookup_field_value = self.kwargs[self.lookup_field]
         normalized_lookup_value = (lookup_field_value or '').strip()
