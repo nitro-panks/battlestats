@@ -136,7 +136,51 @@ Decision rule stated in advance: if the fitted weights reproduce ~60% damage for
 
 ## Validation
 
-Spike results pending; they go here. The runbook QA pass is recorded in QA Notes above.
+The runbook QA pass is recorded in QA Notes above.
+
+### Spike results (run 2026-12-18)
+
+**Verdict by the pre-stated rule: proceed.** Damage does not reproduce ~60% for every type, and spotting plus caps carry about half of the destroyer predictor. The result is narrower than the premise, though: see finding 2.
+
+Method: one read-only `COPY (SELECT ... GROUP BY realm, player, ship)` over `PlayerDailyShipStats`, `mode='random'`, `date >= current_date - 90`, all three realms in a single scan under `statement_timeout = 420s` (171 s, no orphaned backend, DB idle beforehand). 5,566,236 (player, ship) pairs, 300,745 players, 35.2M battles. Percentiles, shrinkage (`k` = 50) and the fits were computed off-box; the extract was deleted from the droplet. Fit population: pairs at the floor of 15 battles (517,972 pairs, 19.2M battles); percentile pool per (realm, ship), 1.2% of pairs on the (realm, type, tier) fallback. Binomial GLM on wins / losses, realms pooled per type.
+
+**1. Fitted `β` and lane shares (five lanes as designed).** Share is `β·median(shr)` over the sum. Standard errors, corrected for the measured dispersion (1.2 to 1.3), are at most 0.010 for DD / CA / BB, 0.024 for CV and 0.018 for submarines (planes excepted).
+
+| Type | n pairs | damage | spotting | caps | survival | planes |
+|---|---|---|---|---|---|---|
+| Destroyer | 106,444 | 0.791 (39.4%) | 0.616 (30.7%) | 0.399 (19.9%) | 0.085 (4.2%) | 0.116 (5.8%) |
+| Cruiser | 154,029 | 0.926 (49.7%) | 0.574 (30.8%) | 0.157 (8.4%) | 0.111 (5.9%) | 0.097 (5.2%) |
+| Battleship | 209,609 | 0.896 (56.3%) | 0.469 (29.5%) | 0.103 (6.5%) | 0.074 (4.6%) | 0.049 (3.1%) |
+| AirCarrier | 21,168 | 0.888 (35.4%) | 1.285 (51.2%) | 0.260 (10.4%) | 0.117 (4.7%) | -0.042 (-1.7%) |
+| Submarine | 26,722 | 0.630 | 0.617 | 0.203 | 0.064 | degenerate |
+
+The submarine planes lane is degenerate (nearly every pair is tied at zero, so the shrunk percentile has no spread and `β` = 9.8 is an artefact); scaled by lane spread the submarine shares are damage 40 / spotting 39 / caps 13 / survival 4 / planes 5. Per-realm fits agree in shape: the destroyer damage share is 43.6% NA, 40.7% EU, 34.9% ASIA (where spotting, 36.7%, exceeds it); battleship damage is 55 to 60% everywhere. CV and submarine have enough rows to fit separately in every realm (thinnest: NA CV, 3,003 pairs), so the pooled fallback is not needed today.
+
+**2. Deviance R² against the win rate.**
+
+| Type | lanes | damage only | damage + frags (PR-shaped) | lanes + frags |
+|---|---|---|---|---|
+| Destroyer | 0.291 | 0.239 | 0.278 | 0.305 |
+| Cruiser | 0.234 | 0.203 | 0.237 | 0.253 |
+| Battleship | 0.210 | 0.191 | 0.216 | 0.228 |
+| AirCarrier | 0.347 | 0.251 | 0.334 | 0.383 |
+| Submarine | 0.296 | 0.232 | 0.274 | 0.310 |
+
+The lanes beat damage alone for every type (+0.02 battleship to +0.10 CV). Against damage + frags the lane model is ahead only for destroyers, CVs and submarines (+0.013 to +0.022) and marginally **behind** for cruisers and battleships. Frags carry information the lanes do not: added to the lane model the frag coefficient is 0.65 to 1.26 and R² rises 0.014 to 0.036 for every type. Decision 3 (drop frags unless the regression shows value beyond damage) therefore resolves toward **keeping frags as a lane**. Caveat: frags, like survival, are partly a consequence of winning, so some of that lift is reverse causation.
+
+**3. Correlation of `score` with XP per battle** (XP as a within-ship percentile, same shrinkage): 0.86 DD, 0.85 CA, 0.83 BB, 0.81 CV, 0.88 SS. The fitted lanes track what WG's own economy rewards (decision 8 holds).
+
+**4. Players clearing the floor of 15 battles on at least one ship:** 43.3% of observed players at 90 days against 22.1% at 30 days (53.3% against 30.7% among players active in the last 30 days). Only 9.3% of pairs clear it at 90 days (2.5% at 30), but those pairs hold 54.7% of the battles. Decision 1 holds in direction (90 days doubles coverage); "most observed players" does not: more than half of observed players would have no rated ship at floor 15. At floor 10 the 90-day figure is 52.8%, at floor 5, 68.2%.
+
+**5. Potential damage is in the live payload.** `art_agro` and `torpedo_agro` are present in the `ships/stats` pvp block on every ship row for a sampled player on NA (579 ships), EU (119) and ASIA (317). Gap 1's gate is cleared.
+
+**Defect found: the survival lane is not usable as stored.** `PlayerDailyShipStats.survived_battles` sums to 12.6% of battles across the population, and to a median of 2.1% for pairs with 100 or more battles; the true rate is several times that. Cause: `rebuild_daily_ship_stats_for_date` counts events with `survived=True` (`incremental_battles.py:1492`), and `survived` is only set when an event covers exactly one battle (`incremental_battles.py:496`); multi-battle events contribute nothing, although the event row carries `survived_delta`. The fitted survival weight (4 to 6%, vanishing at a 40-battle floor) is therefore a weight on a capture artefact. Refit without survival (and without planes for CV and submarines): destroyer 40.9 / 32.3 / 21.0 / 5.8 (damage / spotting / caps / planes), cruiser 53.1 / 32.4 / 9.2 / 5.3, battleship 59.2 / 30.9 / 7.0 / 2.9, CV 36.5 / 53.2 / 10.4, submarine 43.3 / 42.7 / 14.1; R² falls by 0.001.
+
+**Consequences for the design.**
+- Version-one lanes on this evidence: damage, spotting, caps, frags; planes for surface ships only. Survival waits on a rollup fix (sum `survived_delta`) and a re-test; potential damage can be captured (finding 5) and tested the same way.
+- The honest headline is per type: for destroyers and CVs the rating measures something PR cannot see; for battleships it is close to a damage rating with a spotting term.
+- The floor of 15 leaves a majority of observed players unrated; that is an operator decision between coverage and noise.
+- Not tested here: the stability of `β` across refits, and the 30-day delta.
 
 ## Follow-ups
 
