@@ -149,6 +149,7 @@ describe('BattleHistoryCard', () => {
         expect(screen.getByText(/Last 90 days/i)).toBeInTheDocument();
         // The tile beside Battles states the window record (wins-losses); it
         // replaced the distinct-ship count, which the table already conveys.
+        expect(screen.getByText('Wins/Losses')).toBeInTheDocument();
         expect(screen.getByTestId('tile-record').textContent).toBe('5-3');
         // Two ships present, sorted Yamato first.
         const rows = screen.getAllByRole('row');
@@ -1362,7 +1363,7 @@ describe('BattleHistoryCard — locale coverage', () => {
         // same page uses it for a raw record count elsewhere.
         expect(screen.getByText('평균 격침')).toBeInTheDocument();
         expect(screen.queryByText('Last 90 days')).toBeNull();
-        // The W-L record tile is Latin in every locale, like WR.
+        expect(screen.getByText('승/패')).toBeInTheDocument();
         expect(screen.getByTestId('tile-record').textContent).toBe('5-3');
         expect(screen.queryByText('Frags/Battle')).toBeNull();
     });

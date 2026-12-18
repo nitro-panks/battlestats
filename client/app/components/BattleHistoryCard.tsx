@@ -1778,9 +1778,8 @@ const BattleHistoryCard: React.FC<BattleHistoryCardProps> = ({
                         <div className="flex-1 text-center">
                             {/* Window record, wins-losses. Replaced the distinct-ship
                                 count 2026-12-17: the table below already lists the
-                                ships. Draws make W + L fall short of Battles. Latin
-                                like "WR Δ" beside it, so no dictionary key. */}
-                            <div className="text-xs text-[var(--text-muted)]">W-L</div>
+                                ships. Draws make W + L fall short of Battles. */}
+                            <div className="text-xs text-[var(--text-muted)]">{t('battleHistory.tile.record')}</div>
                             <div
                                 data-testid="tile-record"
                                 className="font-['Courier_New',Courier,monospace] text-2xl font-semibold tabular-nums text-[var(--text-strong)]"

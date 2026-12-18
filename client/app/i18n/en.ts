@@ -100,6 +100,7 @@ export const en: Record<StringKey, string> = {
     // Plural, so it cannot reuse common.ship ('Ship', the table column).
     // 'Window' here is our own framing of the selected span, not a WoWS term —
     // untranslated in both locales, see the dictionaries' residue block.
+    'battleHistory.tile.record': 'Wins/Losses',
     'battleHistory.tile.windowWr': 'Window WR',
     // Distinct from common.avgDamage ('Avg dmg', the narrow table column):
     // this tile has room for the unabbreviated word and shows it.

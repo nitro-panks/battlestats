@@ -158,6 +158,7 @@ export const ko: Partial<Record<StringKey, string>> = {
     // COUNT of distinct ships, not the ship noun. Our own composition (no
     // corpus analogue — wows-numbers has no such tile), admitted as generic
     // chrome on the strength of the 전투 수 pattern.
+    'battleHistory.tile.record': '승/패',
     'battleHistory.tile.avgDamage': '평균 데미지',
     // 평균 격침. **This reverses the 2026-08-11 value (함선 격침) on a native
     // audit the same day — read this before "restoring" the older citation,

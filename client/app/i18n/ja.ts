@@ -137,6 +137,7 @@ export const ja: Partial<Record<StringKey, string>> = {
     'battleHistory.header.last90': '直近90日間',
     'battleHistory.mode.random': 'ランダム戦',
     'battleHistory.mode.ranked': 'ランク戦',
+    'battleHistory.tile.record': '勝/敗',
     'battleHistory.tile.avgDamage': '平均ダメージ',
     // 平均撃沈数. **Also reverses a 2026-08-11 value (艦船撃沈) — same audit,
     // and this one was a genuine ontology error, not a register call.**
