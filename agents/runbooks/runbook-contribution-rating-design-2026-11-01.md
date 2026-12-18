@@ -3,6 +3,7 @@
 _Created: 2026-11-01_
 _Context: battlestats has no Personal Rating. The operator declined to adopt wows-numbers PR on two grounds: the algorithm and its expected-values dataset belong to wows-numbers, and the formula is reductive (damage and frags carry ~87% of the weight; spotting, caps, tanking and survival carry zero). This runbook records the design for our own rating, estimated from our own 90-day Random-battle population._
 _QA: reviewed 2026-11-01; see QA Notes._
+_Spike: run 2026-12-18, verdict proceed; results under Validation, and the plan below is updated to them. Spike-driven changes are marked **(spike)**; those that alter a 2026-11-01 decision are recommendations until the operator rules (Open Questions 2, 4, 5)._
 
 ## QA Notes
 
@@ -32,8 +33,11 @@ _Reviewed 2026-11-01 against /home/august/code/battlestats (worktree docs+contri
 
 ### Open Questions
 1. **Name.** "Contribution rating" is a placeholder. Blocks client strings and the About paragraph (step 5).
-2. **Version-one lane set.** Ship with the five lanes we hold, or hold the release until potential damage is captured (step 1). Shipping first means a published weight set changes when tanking lands.
+2. **Version-one lane set.** **(spike)** Recommended: damage, spotting, caps, frags, plus planes for surface ships only. Survival is out until the rollup defect is fixed and re-tested (step 0); potential damage is capturable (gap 1 cleared) and joins after step 1 plus a re-test. Shipping first means a published weight set changes when those lanes land. Operator has not ruled.
 3. **Career tier for unobserved players.** The persisted `battles_json` lacks the combat fields, so showing a career rating means widening what every hydration writes (one row per player, ~15 extra fields per ship) or reading nothing. Options: (a) widen the persist and show a career figure labelled as career; (b) show nothing for unobserved players; (c) show the figure only once the player has been observed. Blocks step 6 and the player-header layout in step 5.
+
+4. **Frags as a lane (spike).** Decision 3 dropped frags unless the regression showed value beyond damage. It does: +0.014 to +0.036 deviance R² on top of the lanes for every type, and without frags the lane model does not beat a damage + frags model for cruisers and battleships. Recommended: reverse decision 3. Counter-argument: part of the lift is reverse causation, and frags are the term the original critique of PR objected to.
+5. **Player floor (spike).** At 15 battles, 43.3% of observed players have a rated ship at 90 days; at 10, 52.8%; at 5, 68.2%. Recommended: 10, with the shrinkage prior doing the work below ~50 battles. Blocks step 3.
 
 ## Purpose
 
@@ -66,20 +70,21 @@ Already in use: `compute_ship_combat_comparison` (`server/warships/data.py`) sum
 
 ### Gaps
 
-1. **Potential damage is not captured.** The WG `ships/stats` pvp block carries `art_agro` and `torpedo_agro` (potential damage received from artillery and torpedoes). `_coerce_ship_snapshot` does not read them; `BattleEvent` and `PlayerDailyShipStats` have no columns for them. Tanking is therefore invisible. Adding them is a parser change plus a schema widening (migration on both tables, plus the `BattleEvent` → `PlayerDailyShipStats` rebuild path). **Gate:** confirm the live payload carries the fields on all three realms before writing the migration; the grep over `server/` for `art_agro` returns nothing today, so no fixture proves it.
+1. **Potential damage is not captured.** **(spike: the gate below is cleared; `art_agro` and `torpedo_agro` are present on every ship row on NA, EU and ASIA, 2026-12-18.)** The WG `ships/stats` pvp block carries `art_agro` and `torpedo_agro` (potential damage received from artillery and torpedoes). `_coerce_ship_snapshot` does not read them; `BattleEvent` and `PlayerDailyShipStats` have no columns for them. Tanking is therefore invisible. Adding them is a parser change plus a schema widening (migration on both tables, plus the `BattleEvent` → `PlayerDailyShipStats` rebuild path). **Gate:** confirm the live payload carries the fields on all three realms before writing the migration; the grep over `server/` for `art_agro` returns nothing today, so no fixture proves it.
 2. **`ShipPopDailyAgg` carries only damage and gunnery sums** (`battles, wins, frags, damage_sum, xp, main_/secondary_/torpedo_ shots+hits`). Spotting, caps and survival baselines must come from `PlayerDailyShipStats` directly (as the combat comparison does) or the aggregate must be widened.
 3. **Ranked payloads lack the nested fields** (`RankedShipSeasonSnapshot` docstring). The rating is Randoms-only. This matches the standing priority (Random over Ranked).
 4. **Coverage.** 90-day combat fields exist only for players the observation floor has observed (floor coverage roughly 15 to 25% of actives). Any player's career pvp block is fetched by the `ships/stats` hydration on page view (`api/ships.py:255`), but the persisted `battles_json` row keeps only battles, wins, losses and frags per ship (`data.py:2225`); the raw block is persisted only in `BattleObservation.ships_stats_json`, which observed players alone have. A career rating for an unobserved player therefore requires widening what hydration persists (QA Open Question 3). Two tiers, and the career tier has a cost.
+5. **Survival is mis-captured (spike).** `PlayerDailyShipStats.survived_battles` counts only single-battle events with `survived=True` (`incremental_battles.py:1492`, `496`) and sums to 12.6% of battles. The lane is unusable until the rollup sums `survived_delta`; rows already written stay wrong unless rebuilt from `BattleEvent` within retention.
 
 ## Decisions
 
 Taken in conversation on 2026-11-01. Items marked _(builder's call)_ are defaults the operator has not ruled on.
 
 1. **Window: 90 days of Randoms.** Both the population fit and the player's figure use the full 90-day read. Rationale: three times the 30-day sample for per-ship baselines and the per-type regression; thin ships (T7, superships, low-population premiums) clear the sample floor; most observed players have enough battles per ship at 90 days that the figure is data rather than prior. Current form is shown as a 30-day-vs-90-day delta beside the figure, styled like the win-rate delta pill on the Randoms chart (`RandomsSVG.tsx:317`, which compares trailing-30d WR to career WR per ship); the two-window comparison itself is new. No storage cost: retention is already sized for the 90-day read.
-2. **Lanes, normalised as per-ship percentiles within realm, not ratios to a mean.** Version-one lanes: damage, spotting damage, capture points (held plus dropped), survival, planes killed. Potential damage joins once gap 1 is closed. Percentiles make a 90th-percentile spotter commensurable with a 90th-percentile damage dealer and are immune to the fat tail.
-3. **Frags are dropped from the composite** and shown as a plain stat. They double-count damage. If kill-securing deserves credit it enters as a residual term only if the regression shows it adds predictive value beyond damage.
-4. **Weights are estimated, not asserted, per ship type.** Battle-weighted logistic regression of the player's 90-day win rate on the lane percentiles, fitted separately for each of the five `ship_type` values (`Destroyer`, `Cruiser`, `Battleship`, `AirCarrier`, `Submarine`; CV and Submarine fall back to the pooled fit when thin), refitted on a nightly or weekly cadence from our own population. This answers "why is damage so important" with a measurement and gives the coefficients a provenance we can publish on the About page.
-5. **Shrinkage and a floor.** Lane percentiles shrink toward 50 with weight `battles / (battles + k)`, reusing the empirical-Bayes pattern already in `data.py` (`EFFICIENCY_RANK_SHRINKAGE_K = 12.0` for the efficiency rank; `SHIP_BADGE_PRIOR_BATTLES` for the ship boards). Defaults (QA pick): player floor 15, ship population guard 20, `k` = 50, the ship-board triple at `data.py:6177`, env-tunable; spike item 4 may move them. A ship under the population guard takes its lane percentiles from the (realm, type, tier) pool. No rating below the floor; the label states the window and the count.
+2. **Lanes, normalised as per-ship percentiles within realm, not ratios to a mean.** Version-one lanes as decided 2026-11-01: damage, spotting damage, capture points (held plus dropped), survival, planes killed. **(spike)** Recommended set after the spike: damage, spotting, caps, frags, and planes for Destroyer / Cruiser / Battleship only (the lane is degenerate for submarines and carries a negative weight for CVs); survival and potential damage join after their capture work and a re-test. Percentiles make a 90th-percentile spotter commensurable with a 90th-percentile damage dealer and are immune to the fat tail.
+3. **Frags are dropped from the composite** and shown as a plain stat. They double-count damage. If kill-securing deserves credit it enters as a residual term only if the regression shows it adds predictive value beyond damage. **(spike)** It does; see Open Question 4.
+4. **Weights are estimated, not asserted, per ship type.** Battle-weighted logistic regression of the player's 90-day win rate on the lane percentiles, fitted separately for each of the five `ship_type` values (`Destroyer`, `Cruiser`, `Battleship`, `AirCarrier`, `Submarine`; CV and Submarine fall back to the pooled fit when thin; **(spike)** neither is thin today, the smallest cell being NA CV at 3,003 pairs), refitted on a nightly or weekly cadence from our own population. This answers "why is damage so important" with a measurement and gives the coefficients a provenance we can publish on the About page.
+5. **Shrinkage and a floor.** Lane percentiles shrink toward 50 with weight `battles / (battles + k)`, reusing the empirical-Bayes pattern already in `data.py` (`EFFICIENCY_RANK_SHRINKAGE_K = 12.0` for the efficiency rank; `SHIP_BADGE_PRIOR_BATTLES` for the ship boards). Defaults (QA pick): player floor 15, ship population guard 20, `k` = 50, the ship-board triple at `data.py:6177`, env-tunable. **(spike)** Item 4 argues for a player floor of 10; see Open Question 5. A ship under the population guard takes its lane percentiles from the (realm, type, tier) pool. No rating below the floor; the label states the window and the count.
 6. **Scale and colour.** 0 to 100, as a within-realm percentile of the composite. Colour bands reuse `client/app/lib/wrColor.ts` so the figure reads like the rest of the site. _(builder's call: the exact mapping from rating percentile onto the WR band thresholds.)_
 7. **Win rate is displayed beside the rating, never inside it.** The composite is a behavioural score; the gap between rating and win rate is itself informative (a player rated well above their win rate is playing well on losing teams).
 8. **XP is a validation target, not an input.** WG base XP already prices spotting, tanking and caps in their economy, but the API `xp` carries premium-account and flag multipliers. Use it to sanity-check the fitted weights (lanes the regression rewards should also correlate with XP per battle), not as a lane.
@@ -110,7 +115,7 @@ Notes for the builder:
 - `rating(p)` must never be computed on the request thread. Compute it in the same nightly pass that writes the ship boards, or lazily on the `background` worker with a `:published` fallback and `pending: true` for the cold case. The `/api/fetch/*` rule applies.
 - The CV lane set differs: CVs have no main-battery gunnery and their spotting is structural. Fit CV separately and expect the damage and spotting coefficients to differ markedly from surface ships.
 
-## Spike (run before any product code)
+## Spike (run 2026-12-18; results under Validation)
 
 Read-only regression over production `PlayerDailyShipStats`, last 90 days, Random mode, via `manage.py shell` over piped stdin under a `statement_timeout`, off-peak. Follow `feedback_prod_db_long_query_safety` and `feedback_separate_destructive_op_from_precheck`: no writes, no schema.
 
@@ -126,8 +131,9 @@ Decision rule stated in advance: if the fitted weights reproduce ~60% damage for
 
 ## Implementation shape (sketch, not a plan)
 
-1. Parser and schema widening for potential damage, if gap 1 clears. Touch points: the `ShipSnapshot` dataclass and `_coerce_ship_snapshot` (`incremental_battles.py:116`), the `BattleEvent` delta writer, the `aggregates` dict in `rebuild_daily_ship_stats_for_date` (`incremental_battles.py:1451`; delete-then-recreate at `1518`), `_SHIP_COMBAT_SUM_FIELDS` (`data.py:7321`), and migrations on `BattleEvent` (`models.py:664`) and `PlayerDailyShipStats` (`models.py:782`); defaults 0.
-2. Nightly fit task on the `background` worker: per-(realm, type) regression, writes `β` rows.
+0. **(spike)** Survival rollup fix, shippable on its own as a patch: `rebuild_daily_ship_stats_for_date` sums `survived_delta` instead of counting `survived=True` events (`incremental_battles.py:1492`), with the incremental writer at `incremental_battles.py:616` brought into line; a test for a multi-battle event; then a rebuild of the retained days and a re-run of the spike fit with the survival lane. Check first which client surfaces read `survived_battles`, since their figures will rise.
+1. Parser and schema widening for potential damage (gap 1 cleared 2026-12-18). Touch points: the `ShipSnapshot` dataclass and `_coerce_ship_snapshot` (`incremental_battles.py:116`), the `BattleEvent` delta writer, the `aggregates` dict in `rebuild_daily_ship_stats_for_date` (`incremental_battles.py:1451`; delete-then-recreate at `1518`), `_SHIP_COMBAT_SUM_FIELDS` (`data.py:7321`), and migrations on `BattleEvent` (`models.py:664`) and `PlayerDailyShipStats` (`models.py:782`); defaults 0.
+2. Nightly fit task on the `background` worker: per-(realm, type) regression, writes `β` rows. **(spike)** Reference figures for the first fit are in Validation; the per-realm shapes agree, so a fit whose damage share moves more than ~10 points from them is a defect signal, not news. The one-scan aggregate took 171 s for all realms; per realm it fits the `background` budget.
 3. Nightly score task, co-scheduled with the ship-board snapshot: per-(player, ship) lane percentiles, score, rating; per-player roll-up. Striped per realm like every other per-realm periodic task (`runbook-realm-schedule-striping-2026-08-15.md`).
 4. API: rating in the player payload (per-player figure, per-ship figures on the Ships tab), `pending` contract honoured.
 5. Client: figure plus 30d-vs-90d delta on the player header; per-ship rating column on the Ships tab; an About-page paragraph stating the lanes, the window and that the weights are fitted from our population. Locale strings for en/ko/ja; the Korean register rules in `runbook-korean-community-outreach.md` apply.
@@ -184,7 +190,9 @@ The lanes beat damage alone for every type (+0.02 battleship to +0.10 CV). Again
 
 ## Follow-ups
 
-- Operator decisions outstanding: name; lane set for version one (wait for potential damage, or ship without it); whether unobserved players see a career rating or nothing.
+- Operator decisions outstanding: name; lane set for version one (Open Question 2); frags as a lane (4); player floor (5); whether unobserved players see a career rating or nothing.
+- **(spike)** Untested: stability of `β` across refits (run the fit on two disjoint 45-day halves before publishing weights), and the 30-day delta.
+- **(spike)** Next step in order: step 0 (survival rollup), then the operator rulings, then a written implementation plan.
 - `ShipPopDailyAgg` widening to spotting / caps / survival, if the per-ship baseline is to come from the aggregate rather than from `PlayerDailyShipStats`.
 - Once shipped: a Korean community post; the per-type weights are the headline.
 
