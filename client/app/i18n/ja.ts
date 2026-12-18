@@ -137,7 +137,6 @@ export const ja: Partial<Record<StringKey, string>> = {
     'battleHistory.header.last90': '直近90日間',
     'battleHistory.mode.random': 'ランダム戦',
     'battleHistory.mode.ranked': 'ランク戦',
-    'battleHistory.tile.ships': '艦艇',
     'battleHistory.tile.avgDamage': '平均ダメージ',
     // 平均撃沈数. **Also reverses a 2026-08-11 value (艦船撃沈) — same audit,
     // and this one was a genuine ontology error, not a register call.**
@@ -165,8 +164,8 @@ export const ja: Partial<Record<StringKey, string>> = {
     // Korean needs no such split — its own table heads the same column 함선
     // (`|  | 함선 | 단계 | 국가 |`), so ko.ts keeps one word for both.
     // **If a future call site uses this key for the ship as an OBJECT rather
-    // than its name, split the key** — 艦名 would be wrong there, and
-    // battleHistory.tile.ships (a count) already uses 艦艇 for that reason.
+    // than its name, split the key** — 艦名 would be wrong there; 艦艇 is
+    // the word for the object (the retired battleHistory.tile.ships count used it).
     'common.ship': '艦名',
     'common.player': 'プレイヤー',
     'common.season': 'シーズン',

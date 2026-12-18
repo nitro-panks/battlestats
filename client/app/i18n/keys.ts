@@ -69,7 +69,6 @@ export type StringKey =
     | 'battleHistory.header.last90'
     | 'battleHistory.mode.random'
     | 'battleHistory.mode.ranked'
-    | 'battleHistory.tile.ships'
     | 'battleHistory.tile.windowWr'
     | 'battleHistory.tile.avgDamage'
     | 'battleHistory.tile.fragsPerBattle'

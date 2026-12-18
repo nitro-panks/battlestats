@@ -1746,8 +1746,6 @@ const BattleHistoryCard: React.FC<BattleHistoryCardProps> = ({
             )}
             {hasBattles && (() => {
                 const kdr = totals!.battles > 0 ? totals!.frags / totals!.battles : 0;
-                // Distinct ships played in the window — one per by_ship row.
-                const distinctShips = payload?.by_ship?.length ?? 0;
                 // The WR cluster is Window WR + WR Δ only — the lifetime
                 // "Overall WR" tile was dropped 2026-07-13 as a duplicate of
                 // the page-top Win Rate card; the Δ tile keeps the lifetime
@@ -1778,8 +1776,18 @@ const BattleHistoryCard: React.FC<BattleHistoryCardProps> = ({
                             <div className="font-['Courier_New',Courier,monospace] text-2xl font-semibold text-[var(--text-strong)]">{formatInt(totals!.battles)}</div>
                         </div>
                         <div className="flex-1 text-center">
-                            <div className="text-xs text-[var(--text-muted)]">{t('battleHistory.tile.ships')}</div>
-                            <div className="font-['Courier_New',Courier,monospace] text-2xl font-semibold text-[var(--text-strong)]">{formatInt(distinctShips)}</div>
+                            {/* Window record, wins-losses. Replaced the distinct-ship
+                                count 2026-12-17: the table below already lists the
+                                ships. Draws make W + L fall short of Battles. Latin
+                                like "WR Δ" beside it, so no dictionary key. */}
+                            <div className="text-xs text-[var(--text-muted)]">W-L</div>
+                            <div
+                                data-testid="tile-record"
+                                className="font-['Courier_New',Courier,monospace] text-2xl font-semibold tabular-nums text-[var(--text-strong)]"
+                                title={`${formatInt(totals!.wins)} wins, ${formatInt(totals!.losses)} losses this window`}
+                            >
+                                {formatInt(totals!.wins)}-{formatInt(totals!.losses)}
+                            </div>
                         </div>
                         </div>
                         <div className="flex flex-1 items-end border-t border-[var(--border)] px-4 py-3 sm:border-l sm:border-t-0">

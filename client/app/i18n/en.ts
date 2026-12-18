@@ -98,7 +98,6 @@ export const en: Record<StringKey, string> = {
     'battleHistory.mode.random': 'Random Battles',
     'battleHistory.mode.ranked': 'Ranked',
     // Plural, so it cannot reuse common.ship ('Ship', the table column).
-    'battleHistory.tile.ships': 'Ships',
     // 'Window' here is our own framing of the selected span, not a WoWS term —
     // untranslated in both locales, see the dictionaries' residue block.
     'battleHistory.tile.windowWr': 'Window WR',
