@@ -7,7 +7,7 @@ from django.core.cache import cache
 from django.db.models import Sum, F, Case, When, Value, IntegerField, Q
 from django.db.models.functions import Lower
 from django.http import Http404
-from rest_framework import permissions, viewsets
+from rest_framework import mixins, permissions, viewsets
 from rest_framework import status
 from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.response import Response
@@ -218,7 +218,19 @@ def _all_realms_miss_cache_key(player_name: str) -> str:
     return f'player:lookup:missing-all:v1:{normalized_name}'
 
 
-class PlayerViewSet(viewsets.ModelViewSet):
+class RetrieveOnlyViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    """Detail GET and nothing else, for the public entity viewsets.
+
+    These were ModelViewSets under AllowAny until 2026-12-21, which exposed
+    two things nobody intended. `list` serialised the whole table on the
+    request thread: `GET /api/player/` ran past the 25s gunicorn timeout
+    every time a crawler followed the link from the API root (11 worker
+    kills in 26 hours). And create/update/destroy were open to anonymous
+    callers. No client uses either; the frontend only retrieves.
+    """
+
+
+class PlayerViewSet(RetrieveOnlyViewSet):
     queryset = Player.objects.select_related('clan', 'explorer_summary').all()
     serializer_class = PlayerSerializer
     permission_classes = [permissions.AllowAny]
@@ -540,7 +552,7 @@ class PlayerViewSet(viewsets.ModelViewSet):
         return obj
 
 
-class ClanViewSet(viewsets.ModelViewSet):
+class ClanViewSet(RetrieveOnlyViewSet):
     queryset = Clan.objects.all()
     serializer_class = ClanSerializer
     lookup_field = 'clan_id'
@@ -569,7 +581,7 @@ class ClanViewSet(viewsets.ModelViewSet):
         return obj
 
 
-class ShipViewSet(viewsets.ModelViewSet):
+class ShipViewSet(RetrieveOnlyViewSet):
     queryset = Ship.objects.all()
     serializer_class = ShipSerializer
     permission_classes = [permissions.AllowAny]

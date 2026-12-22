@@ -37,18 +37,8 @@ router.register(r'player', PlayerViewSet, basename='player')
 router.register(r'clan', ClanViewSet, basename='clan')
 router.register(r'ship', ShipViewSet, basename='ship')
 
-player_detail_view = PlayerViewSet.as_view({
-    'get': 'retrieve',
-    'put': 'update',
-    'patch': 'partial_update',
-    'delete': 'destroy',
-})
-clan_detail_view = ClanViewSet.as_view({
-    'get': 'retrieve',
-    'put': 'update',
-    'patch': 'partial_update',
-    'delete': 'destroy',
-})
+player_detail_view = PlayerViewSet.as_view({'get': 'retrieve'})
+clan_detail_view = ClanViewSet.as_view({'get': 'retrieve'})
 
 urlpatterns = [
     path('admin/', admin.site.urls),
