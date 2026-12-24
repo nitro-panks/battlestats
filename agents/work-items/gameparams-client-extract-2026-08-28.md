@@ -1,7 +1,7 @@
 # Ship characteristics from the game client (GameParams extract)
 
 **Date:** 2026-08-28
-**Status:** design approved, not implemented
+**Status:** design approved, not implemented. A working prototype of the extraction step exists as of 2026-12-24 (`scripts/explore/extract_gameparams_ships.py`, validated against shiptool.st); see `agents/runbooks/runbook-ship-stat-lab-2026-12-24.md`. The `Ship` model import described here is still not built.
 **Surface:** `/ship/[shipSlug]` (characteristics block); `Ship` model; new offline extraction step
 **Retires:** the `vortex.worldofwarships.com` HTTP dependency in `populate_shiptool_codes`
 **Tooling dependency:** [`landaire/wows-toolkit`](https://github.com/landaire/wows-toolkit) `wowsunpack`, used as an opaque CLI

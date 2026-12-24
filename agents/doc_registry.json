@@ -4917,6 +4917,32 @@
             "archive_on": [
                 "wg-asia-edge-fault-resolved-and-retry-removed"
             ]
+        },
+        "agents/runbooks/runbook-ship-stat-lab-2026-12-24.md": {
+            "kind": "runbook",
+            "status": "active",
+            "lifecycle": "dated-active",
+            "section": "spec",
+            "owner": "platform",
+            "aliases": [
+                "stat lab",
+                "playstyle axes",
+                "/lab/playstyle",
+                "ship archetypes",
+                "ship_axes.json"
+            ],
+            "tags": [
+                "frontend",
+                "lab",
+                "gameparams",
+                "ships",
+                "playstyle",
+                "shiptool",
+                "exploration"
+            ],
+            "archive_on": [
+                "playstyle-labels-promoted-to-a-product-surface-or-lab-removed"
+            ]
         }
     }
 }
