@@ -233,8 +233,12 @@ def _fetch_ranked_ship_stats_for_player(player_id: int, season_ids: Optional[lis
     return rows if isinstance(rows, list) else []
 
 
-def _fetch_efficiency_badges_for_player(player_id: int, realm: str = DEFAULT_REALM) -> list[dict[str, Any]]:
-    """Fetch per-ship efficiency badge classes for a player."""
+def _fetch_efficiency_badges_for_player(player_id: int, realm: str = DEFAULT_REALM) -> Optional[list[dict[str, Any]]]:
+    """Fetch per-ship efficiency badge classes for a player.
+
+    Returns ``None`` when the upstream call FAILED and ``[]`` when WG answered
+    and the account has no badges. A failure must not be stored as "no badges".
+    """
     params = {
         "account_id": player_id,
     }
@@ -243,12 +247,10 @@ def _fetch_efficiency_badges_for_player(player_id: int, realm: str = DEFAULT_REA
         player_id,
     )
     data = _make_api_request("ships/badges/", params, realm=realm)
+    if not isinstance(data, dict):
+        return None
 
-    try:
-        rows = data[str(player_id)]
-    except (KeyError, TypeError):
-        rows = []
-
+    rows = data.get(str(player_id))
     return rows if isinstance(rows, list) else []
 
 

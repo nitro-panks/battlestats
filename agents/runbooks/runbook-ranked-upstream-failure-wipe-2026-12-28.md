@@ -99,8 +99,12 @@ cd /opt/battlestats-server/current/server
 
 - `seasons/shipstats/` failing during a ranked refresh still drops `top_ship_name` for that write.
   The season rows survive, so the tab stays lit.
-- The same failure-as-empty reading may exist in other writers that consume `make_api_request`.
-  This change audited the ranked writers only.
+- `update_battle_data` (`server/warships/data.py`) writes `battles_json = []` when `ships/stats/`
+  returns nothing, including on a transient failure. Its log line says this is deliberate
+  ("recording empty battles_json to avoid re-selection"), so it was left alone; it is the same
+  class of defect on the most important payload and deserves its own decision.
+- Audited and already correct: achievements (`None` is handled) and player clan-battle seasons
+  (failure is cached briefly, not persisted).
 
 ## Follow-up (v5.13.17): account-level battle counts are short for some early seasons
 
@@ -119,3 +123,18 @@ reports sprints with 12, 12 and 9 victories and 0 battles, plus one sprint with 
 - Stored rows change only when a player is next refreshed; there was no backfill.
 
 Tests: `server/warships/tests/test_ranked_ship_totals_reconcile.py`.
+
+## Follow-up (v5.13.18): efficiency badges had the same defect
+
+The same account's efficiency data was dark. At 2026-12-28 02:17:20 UTC `ships/badges/` answered
+`504 SOURCE_NOT_AVAILABLE`; `_fetch_efficiency_badges_for_player` returned `[]`, and
+`update_player_efficiency_data` stored it and stamped it fresh, which held the empty list for
+24 hours (`PLAYER_EFFICIENCY_STALE_AFTER`, code constant). A live fetch the same evening returned
+79 badge rows. Failed `ships/badges/` calls per day in the journal: 867 (12-26), 1,724 (12-27),
+745 (12-28).
+
+The fetch now returns `None` on failure and `[]` only for an account without badges; on `None` the
+writer keeps the stored badges and does not stamp. Log line:
+`Efficiency badge fetch failed for <name> (<id>) [<realm>]: keeping stored badges`.
+
+Tests: `server/warships/tests/test_efficiency_upstream_failure_preserves_badges.py`.

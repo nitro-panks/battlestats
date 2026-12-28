@@ -491,9 +491,16 @@ def update_player_efficiency_data(player: Player, force_refresh: bool = False, r
         player.save(update_fields=['efficiency_json', 'efficiency_updated_at'])
         return []
 
-    rows = _build_efficiency_badge_rows(
-        _fetch_efficiency_badges_for_player(player.player_id, realm=realm)
-    )
+    raw_rows = _fetch_efficiency_badges_for_player(player.player_id, realm=realm)
+    if raw_rows is None:
+        # Upstream failure, not an account without badges. Keep the stored
+        # badges and leave efficiency_updated_at alone so the next refresh
+        # retries: stamping [] here held it dark for 24 hours.
+        logging.warning(
+            'Efficiency badge fetch failed for %s (%s) [%s]: keeping stored badges',
+            player.name, player.player_id, realm)
+        return player.efficiency_json or []
+    rows = _build_efficiency_badge_rows(raw_rows)
     player.efficiency_json = rows
     player.efficiency_updated_at = django_timezone.now()
     player.save(update_fields=['efficiency_json', 'efficiency_updated_at'])
