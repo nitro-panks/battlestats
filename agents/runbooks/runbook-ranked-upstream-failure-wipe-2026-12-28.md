@@ -101,3 +101,21 @@ cd /opt/battlestats-server/current/server
   The season rows survive, so the tab stays lit.
 - The same failure-as-empty reading may exist in other writers that consume `make_api_request`.
   This change audited the ranked writers only.
+
+## Follow-up (v5.13.17): account-level battle counts are short for some early seasons
+
+Found while validating the repair: the restored summary read 861 battles, the per-ship ranked data
+1,028. Per season, the two sources agree exactly on 28 of 32 and differ on 4 (seasons 1001, 1002,
+1003, 1006), all in the account-level record's disfavour. For season 1002, `seasons/accountinfo/`
+reports sprints with 12, 12 and 9 victories and 0 battles, plus one sprint with 4 battles;
+`seasons/shipstats/` reports 80 battles and 42 wins. The per-ship source matches the game client.
+
+- `_aggregate_ranked_seasons` now takes `ship_totals_by_season` and uses the per-ship battles and
+  wins for a season **only when the per-ship battle total is higher**. A partial per-ship payload
+  therefore cannot shrink a season.
+- When `seasons/shipstats/` returns nothing, `_carry_forward_ranked_totals` keeps each season's
+  stored totals where they are higher, so the summary does not flap between the two figures.
+- Sprint rows inside a reconciled season are unchanged and no longer sum to the season total.
+- Stored rows change only when a player is next refreshed; there was no backfill.
+
+Tests: `server/warships/tests/test_ranked_ship_totals_reconcile.py`.

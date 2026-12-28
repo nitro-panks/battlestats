@@ -716,34 +716,100 @@ def _ranked_rows_have_top_ship(rows: Any) -> bool:
     return all('top_ship_name' in row for row in normalized_rows)
 
 
-def _extract_ranked_ship_battles(season_stats: Any) -> int:
+def _extract_ranked_ship_stat(season_stats: Any, field: str) -> int:
+    """Sum one counter (``battles``, ``wins``) for a ship in one ranked season.
+
+    Reads all three shapes WG and our own normalisers produce: flat, keyed by
+    division mode, and keyed by sprint ("-1", "0", "1", ...) then mode.
+    """
     if not isinstance(season_stats, dict):
         return 0
 
     if 'battles' in season_stats:
-        return int(season_stats.get('battles', 0) or 0)
+        return int(season_stats.get(field, 0) or 0)
 
-    total_battles = 0
-    for mode_key in ('rank_solo', 'rank_div2', 'rank_div3'):
-        mode_stats = season_stats.get(mode_key)
-        if not isinstance(mode_stats, dict):
-            continue
-        total_battles += int(mode_stats.get('battles', 0) or 0)
+    def _modes(container: dict) -> int:
+        subtotal = 0
+        for mode_key in ('rank_solo', 'rank_div2', 'rank_div3'):
+            mode_stats = container.get(mode_key)
+            if isinstance(mode_stats, dict):
+                subtotal += int(mode_stats.get(field, 0) or 0)
+        return subtotal
 
-    if total_battles > 0:
-        return total_battles
+    if any(isinstance(season_stats.get(mode_key), dict)
+           for mode_key in ('rank_solo', 'rank_div2', 'rank_div3')):
+        return _modes(season_stats)
 
     # WG API nests stats under sprint keys ("0", "1", …); sum across sprints.
-    for key, sprint_stats in season_stats.items():
-        if not isinstance(sprint_stats, dict):
-            continue
-        for mode_key in ('rank_solo', 'rank_div2', 'rank_div3'):
-            mode_stats = sprint_stats.get(mode_key)
-            if not isinstance(mode_stats, dict):
-                continue
-            total_battles += int(mode_stats.get('battles', 0) or 0)
+    return sum(
+        _modes(sprint_stats) for sprint_stats in season_stats.values()
+        if isinstance(sprint_stats, dict))
 
-    return total_battles
+
+def _extract_ranked_ship_battles(season_stats: Any) -> int:
+    return _extract_ranked_ship_stat(season_stats, 'battles')
+
+
+def _build_ranked_ship_totals_by_season(
+    ranked_ship_stats_rows: Any,
+    requested_season_ids: list[int],
+) -> dict[int, tuple[int, int]]:
+    """{season_id: (battles, wins)} summed over every ship.
+
+    The account-level ranked record (``seasons/accountinfo/``) has lost battle
+    counts for some early seasons; the per-ship record has not. See
+    ``_aggregate_ranked_seasons`` for how the two are reconciled.
+    """
+    if not isinstance(ranked_ship_stats_rows, list):
+        return {}
+
+    totals: dict[int, list[int]] = {}
+    for row in ranked_ship_stats_rows:
+        if not isinstance(row, dict):
+            continue
+        seasons_payload = row.get('seasons')
+        if isinstance(seasons_payload, dict):
+            season_items = seasons_payload.items()
+        elif len(requested_season_ids) == 1:
+            season_items = [(requested_season_ids[0], row)]
+        else:
+            continue
+        for season_id_raw, season_stats in season_items:
+            try:
+                season_id = int(season_id_raw)
+            except (TypeError, ValueError):
+                continue
+            battles = _extract_ranked_ship_stat(season_stats, 'battles')
+            if battles <= 0:
+                continue
+            bucket = totals.setdefault(season_id, [0, 0])
+            bucket[0] += battles
+            bucket[1] += _extract_ranked_ship_stat(season_stats, 'wins')
+
+    return {
+        season_id: (battles, min(wins, battles))
+        for season_id, (battles, wins) in totals.items()}
+
+
+def _carry_forward_ranked_totals(result: list, previous_rows: Any) -> None:
+    """Keep each season's stored totals when a refresh would shrink them.
+
+    Used only when the per-ship payload is absent (``seasons/shipstats/``
+    failed): without it the reconciled seasons would fall back to WG's short
+    account-level counts and the summary would flap between two totals.
+    """
+    previous = {
+        row.get('season_id'): row for row in _coerce_ranked_rows(previous_rows)
+        if isinstance(row, dict)}
+    for row in result:
+        old = previous.get(row.get('season_id'))
+        if not old:
+            continue
+        old_battles = int(old.get('total_battles') or 0)
+        if old_battles > int(row.get('total_battles') or 0):
+            row['total_battles'] = old_battles
+            row['total_wins'] = int(old.get('total_wins') or 0)
+            row['win_rate'] = old.get('win_rate') or 0.0
 
 
 def _build_top_ranked_ship_names_by_season(
@@ -4542,7 +4608,12 @@ def refresh_clan_battle_seasons_cache(clan_id: str, realm: str = DEFAULT_REALM) 
     return result
 
 
-def _aggregate_ranked_seasons(rank_info: dict, season_meta: dict, top_ship_names_by_season: Optional[dict[int, Optional[str]]] = None) -> list:
+def _aggregate_ranked_seasons(
+    rank_info: dict,
+    season_meta: dict,
+    top_ship_names_by_season: Optional[dict[int, Optional[str]]] = None,
+    ship_totals_by_season: Optional[dict[int, tuple[int, int]]] = None,
+) -> list:
     """
     Transform the WG API rank_info structure into a flat list of per-season summaries.
 
@@ -4621,6 +4692,16 @@ def _aggregate_ranked_seasons(rank_info: dict, season_meta: dict, top_ship_names
                     (sprint_best_league == best_sprint['league'] and sprint_best_rank < best_sprint['best_rank']) or \
                     (sprint_best_league == best_sprint['league'] and sprint_best_rank == best_sprint['best_rank'] and sprint_wins > best_sprint['wins']):
                 best_sprint = sprint_detail
+
+        # WG's account-level record lost battle counts for some early seasons
+        # (sprints reporting victories with 0 battles), while the per-ship
+        # record for the same season is intact and matches the game client.
+        # Measured 2026-12-28: 28 of 32 seasons agree exactly; the other 4 are
+        # short by 167 battles. Take the per-ship totals only when they are
+        # HIGHER, so a partial per-ship payload can never shrink a season.
+        ship_battles, ship_wins = (ship_totals_by_season or {}).get(sid, (0, 0))
+        if ship_battles > total_battles:
+            total_battles, total_wins = ship_battles, ship_wins
 
         if total_battles == 0:
             continue
@@ -4772,7 +4853,11 @@ def update_ranked_data(player_id, realm: str = DEFAULT_REALM) -> None:
 
     # Aggregate into per-season summaries
     result = _aggregate_ranked_seasons(
-        rank_info, season_meta, top_ship_names_by_season=top_ship_names_by_season)
+        rank_info, season_meta, top_ship_names_by_season=top_ship_names_by_season,
+        ship_totals_by_season=_build_ranked_ship_totals_by_season(
+            ranked_ship_stats_rows, requested_season_ids))
+    if not ranked_ship_stats_rows:
+        _carry_forward_ranked_totals(result, player.ranked_json)
 
     # Bridge WG's seasons/info publish lag: if this player logged battles in a
     # season newer than anything WG has dated, impute its start so the Ranked

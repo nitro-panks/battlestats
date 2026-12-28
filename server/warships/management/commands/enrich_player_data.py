@@ -320,6 +320,8 @@ def _process_player_ranked_data(player, rank_info, realm: str):
         _get_ranked_seasons_metadata,
         _aggregate_ranked_seasons,
         _build_top_ranked_ship_names_by_season,
+        _build_ranked_ship_totals_by_season,
+        _carry_forward_ranked_totals,
         ranked_record_from_json,
     )
 
@@ -335,7 +337,11 @@ def _process_player_ranked_data(player, rank_info, realm: str):
             top_ship_names = _build_top_ranked_ship_names_by_season(
                 ranked_ship_stats_rows, requested_season_ids)
             ranked_rows = _aggregate_ranked_seasons(
-                rank_info, season_meta, top_ship_names_by_season=top_ship_names)
+                rank_info, season_meta, top_ship_names_by_season=top_ship_names,
+                ship_totals_by_season=_build_ranked_ship_totals_by_season(
+                    ranked_ship_stats_rows, requested_season_ids))
+            if not ranked_ship_stats_rows:
+                _carry_forward_ranked_totals(ranked_rows, player.ranked_json)
 
     player.ranked_json = ranked_rows
     player.ranked_updated_at = datetime.now()
