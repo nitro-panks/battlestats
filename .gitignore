@@ -57,3 +57,6 @@ meta/
 
 # Firecrawl scratch (i18n terminology research)
 .firecrawl/
+
+# Third-party reference documents (large binaries; keep local)
+docs/reference/*.pdf

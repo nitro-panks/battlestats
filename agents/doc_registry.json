@@ -4943,6 +4943,34 @@
             "archive_on": [
                 "playstyle-labels-promoted-to-a-product-surface-or-lab-removed"
             ]
+        },
+        "agents/knowledge/wows-ship-registry.md": {
+            "kind": "knowledge",
+            "status": "active",
+            "lifecycle": "evergreen",
+            "section": "knowledge",
+            "owner": "platform",
+            "aliases": [
+                "ship registry",
+                "ship reference",
+                "ship consumables",
+                "ship playstyle lookup",
+                "clone ships",
+                "ship_registry.py",
+                "ship-registry.json"
+            ],
+            "tags": [
+                "ships",
+                "gameparams",
+                "consumables",
+                "playstyle",
+                "clones",
+                "reference",
+                "lookup"
+            ],
+            "archive_on": [
+                "registry-replaced-by-the-gameparams-product-artifact"
+            ]
         }
     }
 }
