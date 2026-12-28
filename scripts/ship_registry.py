@@ -224,6 +224,83 @@ def consumables(gp, ship):
     return slots
 
 
+# What a GameParams modifier does, for the card. Unlisted keys print raw.
+MODIFIER_LABEL = {
+    'GMShotDelay': 'main battery reload x{v:g}', 'GSShotDelay': 'secondary reload x{v:g}', 'GTShotDelay': 'torpedo reload x{v:g}',
+    'allConsumableReloadTime': 'consumable cooldowns x{v:g}', 'GMAPDamageCoeff': 'main battery AP damage x{v:g}',
+    'GMDamageCoeff': 'main battery damage x{v:g}', 'GMIdealRadius': 'main battery dispersion x{v:g}',
+    'GMMaxDist': 'main battery range x{v:g}', 'GMMaxDistAbsoluteCap': 'main battery range capped at {km:g} km',
+    'GMPenetrationCoeffHE': 'main battery HE penetration x{v:g}', 'artilleryKruppMultiplier': 'AP penetration (Krupp) x{v:g}',
+    'GSMaxDist': 'secondary range x{v:g}', 'GSAlphaFactor': 'secondary damage x{v:g}', 'GSIdealRadius': 'secondary dispersion x{v:g}',
+    'GSPenetrationCoeffHE': 'secondary HE penetration x{v:g}', 'GSAPDamageCoeff': 'secondary AP damage x{v:g}',
+    'speedCoef': 'speed x{v:g}', 'vulnerabilityBurn': 'fire damage taken x{v:g}', 'vulnerabilityFlood': 'flood damage taken x{v:g}',
+    'AAAuraDamage': 'AA damage x{v:g}',
+}
+CHARGE_LABEL = {
+    'main_gun_hit': 'main battery hit', 'atba_hit': 'secondary hit', 'torpedo_hit': 'torpedo hit', 'frag': 'kill', 'assist': 'assist',
+    'citadel': 'citadel hit', 'penetration': 'penetration', 'overpen': 'overpenetration', 'stay_invisible': 'staying undetected',
+    'support_consumable_onally': 'support consumable used on an ally', 'support_consumable_onself': 'support consumable used on self',
+}
+
+
+def describe_modifiers(mods):
+    out = []
+    for k, v in (mods or {}).items():
+        label = MODIFIER_LABEL.get(k)
+        out.append(label.format(v=v, km=v / 1000) if label and isinstance(v, (int, float)) else f'{k}={v}')
+    return out
+
+
+def combat_instructions(specials, base_reload):
+    """The charge-and-release mechanic (GameParams RageMode). The meter runs 0 to 100."""
+    rm = (specials or {}).get('RageMode')
+    if not rm:
+        return None
+    charge = []
+    for trig in rm.values():
+        if not isinstance(trig, dict):
+            continue
+        parts = [v for v in trig.values() if isinstance(v, dict) and 'type' in v]
+        action = next((v for v in parts if v['type'] == 'RageModeProgressAction'), None)
+        activator = next((v for v in parts if v['type'].endswith('Activator')), {})
+        if not action:
+            continue
+        c = {'on': CHARGE_LABEL.get(action.get('progressName'), action.get('progressName')), 'gain_pct': r(action.get('progress'))}
+        if activator.get('type') == 'PotentialDamageActivator':
+            c['on'] = 'potential damage'
+            c['per_damage'] = int(activator.get('potentialDamageShift') or 0)
+        elif activator.get('type') == 'TimerActivator':
+            c['every_s'] = r(activator.get('duration'))
+        elif activator.get('type') == 'ConsumableUseActivator' and c['on'] == 'default':
+            c['on'] = 'consumable use'
+        charge.append(c)
+    mods = rm.get('modifiers') or {}
+    out = {'name': rm.get('rageModeName'), 'duration_s': r(rm.get('boostDuration')), 'effects': describe_modifiers(mods),
+           'modifiers': mods, 'charge': charge, 'automatic': bool(rm.get('isAutoUsage')),
+           'decay': {'after_s': r(rm.get('decrementDelay')), 'pct_per_s': r((rm.get('decrementCount') or 0) / (rm.get('decrementPeriod') or 1))}}
+    if base_reload and isinstance(mods.get('GMShotDelay'), (int, float)):
+        out['main_reload_active_s'] = r(base_reload * mods['GMShotDelay'])
+    return out
+
+
+def gun_mode(gp, art, base):
+    """The alternate fire mode (GameParams SwitchableModeArtilleryModule): a burst of salvos, or a second shell set."""
+    m = (art or {}).get('SwitchableModeArtilleryModule')
+    if not m or not base:
+        return None
+    mods = m.get('modifiers') or {}
+    out = {'salvos': int(m.get('shotsCount') or 1), 'salvo_interval_s': r(m.get('burstReloadTime')), 'reload_s': r(m.get('fullReloadTime')),
+           'effects': describe_modifiers(mods), 'modifiers': mods}
+    if isinstance(mods.get('GMMaxDist'), (int, float)):
+        out['range_km'] = r(base['range_km'] * mods['GMMaxDist'])
+    elif isinstance(mods.get('GMMaxDistAbsoluteCap'), (int, float)):
+        out['range_km'] = r(min(base['range_km'], mods['GMMaxDistAbsoluteCap'] / 1000))
+    alt = [shell(gp, a) for a in m.get('secondaryAmmoList') or []]
+    if alt:
+        out['shells'] = alt  # this mode fires its own shells
+    return out
+
+
 def game_record(gp, ship):
     top = top_modules(ship.get('ShipUpgradeInfo') or {})
     comps = (top.get('_Hull') or {}).get('components') or {}
@@ -244,6 +321,12 @@ def game_record(gp, ship):
     fc = pick(ship, None, top.get('_Suo'), 'fireControl')
     art = pick(ship, comps.get('artillery'), top.get('_Artillery'), 'artillery')
     rec['main_battery'] = main_battery(gp, art, fc) if art else None
+    alt = gun_mode(gp, art, rec['main_battery'])
+    if alt:
+        rec['main_battery']['alt_mode'] = alt
+    ci = combat_instructions(pick(ship, comps.get('specials'), None, 'specials'), (rec['main_battery'] or {}).get('reload_s'))
+    if ci:
+        rec['combat_instructions'] = ci
     atba = pick(ship, comps.get('atba'), None, 'atba')
     rec['secondaries'] = secondaries(gp, atba) if atba else None
     rec['torpedoes'] = torpedoes(gp, torpedo_components(ship, ship.get('ShipUpgradeInfo') or {}, comps.get('torpedoes')))
@@ -362,6 +445,8 @@ def build(args):
         'with_playstyle': sum(1 for s in ships if s['playstyle']),
         'with_stat_profile': sum(1 for s in ships if s['stat_profile']),
         'clones': sum(1 for s in ships if s['clone_of']),
+        'with_combat_instructions': sum(1 for s in ships if s.get('combat_instructions')),
+        'with_alt_gun_mode': sum(1 for s in ships if (s.get('main_battery') or {}).get('alt_mode')),
         'playstyle_caveats': sum(1 for s in ships if (s['playstyle'] or {}).get('caveats')),
         'basis': 'Base values, top hull and top modules; no upgrades, captain skills or camouflage.',
     }
@@ -402,6 +487,22 @@ def card(s, brief=False):
             extra = f" ({x['fire_chance_pct']:g}% fire, {x['pen_mm']} mm pen)" if x['type'] == 'HE' else ''
             parts.append(f"{x['type']} {x['damage']}{extra} @ {x['velocity_ms']} m/s")
         lines.append(f"  guns: {mb['layout']} {mb['caliber_mm']} mm, {mb['reload_s']:g} s reload, {mb['range_km']:g} km, sigma {mb['sigma']:g} | {'; '.join(parts)}")
+    am = (mb or {}).get('alt_mode')
+    if am:
+        bits = [f"{am['salvos']} salvo(s) {am['salvo_interval_s']:g} s apart, then {am['reload_s']:g} s reload"]
+        if am.get('range_km'):
+            bits.append(f"{am['range_km']:g} km")
+        bits += am['effects']
+        if am.get('shells'):
+            bits.append('own shells: ' + '; '.join(f"{x['type']} {x['damage']}" for x in am['shells']))
+        lines.append(f"  alternate gun mode: {' | '.join(bits)}")
+    ci = s.get('combat_instructions')
+    if ci:
+        how = '; '.join(f"+{c['gain_pct']:g}% per " + (f"{c['per_damage']} {c['on']}" if c.get('per_damage') else f"{c['every_s']:g} s {c['on']}" if c.get('every_s') else c['on'])
+                        for c in ci['charge'])
+        active = f" (main reload {ci['main_reload_active_s']:g} s)" if ci.get('main_reload_active_s') else ''
+        lines.append(f"  combat instructions: {', '.join(ci['effects'])}{active} for {ci['duration_s']:g} s | charge: {how}"
+                     + (' | automatic' if ci['automatic'] else ''))
     if sec and not brief:
         lines.append(f"  secondaries: {sec['range_km']:g} km | {'; '.join(sec['guns'])}")
     if tp:
@@ -417,8 +518,10 @@ def card(s, brief=False):
             if o.get('works_at_full_speed'):
                 extra.append('works at full speed')
             extra.append('unlimited' if o.get('charges') in (-1, None) else f"{o['charges']}x")
-            extra.append(f"{o['active_s']:g} s on")
-            extra.append(f"{o['cooldown_s']:g} s cd")
+            if o.get('active_s') is not None:
+                extra.append(f"{o['active_s']:g} s on")
+            if o.get('cooldown_s') is not None:
+                extra.append(f"{o['cooldown_s']:g} s cd")
             parts.append(f"{o['name']} ({', '.join(extra)})")
         lines.append(f"  slot {slot['slot']}: " + '  OR  '.join(parts))
     p = s.get('playstyle')
@@ -451,7 +554,9 @@ def show(args):
             continue
         if args.type and fold(s['type']) != fold(args.type):
             continue
-        if args.has and not all(any(o['type'] == t for sl in s.get('consumables') or [] for o in sl['options']) for t in args.has):
+        mechanics = {'combatInstructions': bool(s.get('combat_instructions')), 'gunMode': bool((s.get('main_battery') or {}).get('alt_mode'))}
+        if args.has and not all(mechanics[t] if t in mechanics else any(o['type'] == t for sl in s.get('consumables') or [] for o in sl['options'])
+                                for t in args.has):
             continue
         hay = fold(s['name'] + ' ' + (s.get('index') or ''))
         if q and not all(w in hay for w in q):
@@ -486,7 +591,7 @@ def main():
     s.add_argument('--tier', type=int, action='append')
     s.add_argument('--nation')
     s.add_argument('--type', help='Destroyer, Cruiser, Battleship, AirCarrier or Submarine')
-    s.add_argument('--has', action='append', help='consumable type the ship must carry, e.g. rls, sonar, smokeGenerator')
+    s.add_argument('--has', action='append', help='consumable type the ship must carry (rls, sonar, smokeGenerator, ...) or a mechanic: combatInstructions, gunMode')
     s.add_argument('--brief', action='store_true', help='omit secondaries and the long playstyle text')
     s.add_argument('--json', action='store_true')
     s.add_argument('--registry', default=str(DEFAULT_REGISTRY))

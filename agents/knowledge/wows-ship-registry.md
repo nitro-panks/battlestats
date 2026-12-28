@@ -28,7 +28,8 @@ python3 scripts/ship_registry.py show kutuzov --json                       # the
 | Community guide, source of the playstyle text (gitignored, main checkout only) | `docs/reference/wows-community-captain-builds.pdf` |
 
 `--has` takes GameParams consumable types: `rls` (radar), `sonar` (hydro), `smokeGenerator`,
-`regenCrew` (Repair Party), `speedBoosters`, `artilleryBoosters`, `torpedoReloader`.
+`regenCrew` (Repair Party), `speedBoosters`, `artilleryBoosters`, `torpedoReloader`. It also takes
+two mechanics: `combatInstructions` and `gunMode`.
 
 ### What each record holds, and its authority
 
@@ -39,6 +40,8 @@ python3 scripts/ship_registry.py show kutuzov --json                       # the
 | `clone_of`, `clones` | the original hull and its copies | GameParams `originShipName` |
 | `hull` | HP, speed, rudder, turning circle, three concealment figures | GameParams, top hull |
 | `main_battery` | caliber, mount layout, reload, range, sigma, every shell type | GameParams, top modules |
+| `main_battery.alt_mode` | the alternate fire mode: salvos per burst, interval, reload, range, its own shells (36 ships) | GameParams `SwitchableModeArtilleryModule` |
+| `combat_instructions` | what the charged boost does, for how long, and what charges it (41 ships) | GameParams `RageMode` |
 | `secondaries`, `torpedoes`, `aircraft` | ranges, layouts, every mountable torpedo type | GameParams |
 | `consumables` | every slot and every option in it, with charges, duration, cooldown, range | GameParams |
 | `stat_profile` | hull class, primary and secondary mode, percentiles (tiers 5 to 11) | stat lab, `client/public/lab/ship_axes.json` |
@@ -62,6 +65,12 @@ radar she does not carry.
 - **Torpedo damage** is the in-port figure (a third of the alpha strike plus splash).
   **Rudder shift** is `rudderTime / 1.305`. Consumable and torpedo ranges are stored by the game in
   units of 30 m.
+- **Base figures can hide a ship's real output.** A ship built around combat instructions or a
+  burst mode looks weak on base reload alone. Comandante Aguirre reloads in 18.5 s at rest and
+  5.55 s for the 20 s her instructions run; Almirante Grau goes from 7 s to 2.38 s for 30 s after
+  50 s undetected. Read `combat_instructions` and `alt_mode` before judging firepower. The
+  `stat_profile` percentiles do not include either mechanic.
+- **The combat-instructions meter runs 0 to 100.** `charge[].gain_pct` is percent of the meter.
 - **No player data.** The port-briefing source file carries one account's battle record; the
   builder drops those fields.
 
@@ -72,6 +81,8 @@ radar she does not carry.
   (`scripts/explore/extract_gameparams_ships.py`) on the 910 shared ships: HP, speed, rudder shift,
   concealment, caliber, barrel count, reload, range, radar range, hydro range and torpedo presence
   all agree.
+- The combat-instructions reading agrees with the guide for Comandante Aguirre: reload cut by 70%
+  for 20 s, 0.4% of the meter per 1,000 potential damage.
 - Clone resolution agrees with the guide's "List of Ship Clones" for the pairs checked
   (Dmitry Pozharsky and Kiberpankov, Lazo and Lazo B) and identified the catalog entry "Bagration"
   (`PRSC548`) as a rental copy of Pyotr Bagration.
@@ -115,5 +126,9 @@ the guide changes. `--axes` defaults to the stat lab file in this repository.
   starter ships and recent releases the guide does not yet cover (Hector, Metz, Hotaka).
 - The label "Auxiliary Torpedo Armament Booster" is derived from the GameParams key
   (`PCY087_AuxiliaryTorpedoArmamentBooster`); the in-game display name was not confirmed.
+- A charge source labelled "main battery hit" on a ship with no main battery (the submarine
+  Pietro Micca) is the game's own trigger name, `main_gun_hit`; which ribbons it counts there was
+  not resolved.
+- Airstrikes (`*_AirSupport`) are not recorded.
 - Carrier records list squadron types only, with no aircraft statistics.
 - Armor, firing arcs and AA are not covered.
