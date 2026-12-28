@@ -55,8 +55,14 @@ def _per_player_account_fallback(player_ids: list[int], realm: str) -> dict:
     return out
 
 
-def _fetch_ranked_account_info(player_id: int, realm: str = DEFAULT_REALM) -> Dict:
-    """Fetch ranked battles account info (rank_info) for a player."""
+def _fetch_ranked_account_info(player_id: int, realm: str = DEFAULT_REALM) -> Optional[Dict]:
+    """Fetch ranked battles account info (rank_info) for a player.
+
+    Returns ``None`` when the upstream call FAILED (timeout, 504
+    SOURCE_NOT_AVAILABLE, ...) and ``{}`` when WG answered and the account has
+    no ranked record. Callers must not read a failure as "no ranked data":
+    doing so erased stored ranked history on every WG blip until 2026-12-28.
+    """
     params = {
         "account_id": player_id,
         "fields": "rank_info"
@@ -64,7 +70,9 @@ def _fetch_ranked_account_info(player_id: int, realm: str = DEFAULT_REALM) -> Di
     logging.info(
         f' ---> Remote fetching ranked account info for player_id: {player_id}')
     data = _make_api_request("seasons/accountinfo/", params, realm=realm)
-    return data.get(str(player_id), {}) if data else {}
+    if not isinstance(data, dict):
+        return None
+    return data.get(str(player_id)) or {}
 
 
 def _fetch_ranked_seasons_info(realm: str = DEFAULT_REALM) -> Dict:

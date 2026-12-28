@@ -4721,7 +4721,15 @@ def update_ranked_data(player_id, realm: str = DEFAULT_REALM) -> None:
 
     # Get player's rank_info
     account_data = _fetch_ranked_account_info(int(player_id), realm=realm)
-    rank_info = account_data.get('rank_info') if account_data else None
+    if account_data is None:
+        # Upstream failure, not an empty account. Leave the stored history AND
+        # ranked_updated_at alone: writing [] here erased real ranked records on
+        # every WG 504, and stamping it fresh would suppress the retry.
+        logging.warning(
+            'Ranked fetch failed for %s (%s) [%s]: keeping stored ranked data',
+            player.name, player_id, realm)
+        return
+    rank_info = account_data.get('rank_info')
 
     if not rank_info:
         logging.info(f'No ranked data for {player.name}')

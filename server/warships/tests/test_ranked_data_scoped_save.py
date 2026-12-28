@@ -42,7 +42,7 @@ class RankedDataScopedSaveTests(TestCase):
     def test_no_rank_info_branch_preserves_battles_updated_at(self, mock_acct, _meta):
         # No rank_info → the early save branch; side effect = concurrent battle refresh.
         mock_acct.side_effect = lambda *a, **k: (
-            _concurrent_battle_refresh() or None)
+            _concurrent_battle_refresh() or {})
 
         update_ranked_data(PID, realm='na')
 

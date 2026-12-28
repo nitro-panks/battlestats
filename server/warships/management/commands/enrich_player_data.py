@@ -150,6 +150,12 @@ def _interleave(na_rows, eu_rows):
 # without a command<-core import inversion; imported at module top.
 
 
+# Marks "the ranked fetch for this player failed", as distinct from None, which
+# means "WG answered and this account has no ranked record". Only the latter may
+# write an empty ranked_json; the former must leave stored history untouched.
+RANK_FETCH_FAILED = object()
+
+
 def _bulk_fetch_ranked_account_info(player_ids: list[int], realm: str) -> tuple[dict, str | None]:
     """Fetch seasons/accountinfo for up to 100 players. Returns (data, error_code)."""
     from warships.api.client import make_api_request_typed
@@ -162,8 +168,11 @@ def _bulk_fetch_ranked_account_info(player_ids: list[int], realm: str) -> tuple[
     return (data if isinstance(data, dict) else {}), err
 
 
-def _fetch_ranked_account_info_single(player_id: int, realm: str) -> dict | None:
-    """Per-player seasons/accountinfo fetch for poison-batch fallback."""
+def _fetch_ranked_account_info_single(player_id: int, realm: str):
+    """Per-player seasons/accountinfo fetch for poison-batch fallback.
+
+    Returns RANK_FETCH_FAILED when the call itself failed.
+    """
     from warships.api.client import make_api_request
     data = make_api_request(
         "seasons/accountinfo/",
@@ -172,7 +181,7 @@ def _fetch_ranked_account_info_single(player_id: int, realm: str) -> dict | None
     )
     if isinstance(data, dict):
         return data.get(str(player_id))
-    return None
+    return RANK_FETCH_FAILED
 
 
 def _per_player_rank_fallback(player_ids: list[int], realm: str) -> dict:
@@ -184,7 +193,7 @@ def _per_player_rank_fallback(player_ids: list[int], realm: str) -> dict:
             out[str(pid)] = r
         except Exception:
             log.warning("Per-player rank fallback failed for %s [%s]", pid, realm)
-            out[str(pid)] = None
+            out[str(pid)] = RANK_FETCH_FAILED
     return out
 
 
@@ -360,8 +369,13 @@ def _enrich_player_from_bulk(player_id, realm: str, ship_data_list, rank_account
         return outcome
 
     # Ranked data (1 API call for ranked ship stats if player has ranked seasons)
-    rank_info = rank_account_data.get('rank_info') if rank_account_data else None
-    ranked_rows = _process_player_ranked_data(player, rank_info, realm)
+    if rank_account_data is RANK_FETCH_FAILED:
+        # Keep what we have; do not stamp ranked_updated_at, so a later
+        # refresh is free to retry.
+        ranked_rows = player.ranked_json or []
+    else:
+        rank_info = rank_account_data.get('rank_info') if rank_account_data else None
+        ranked_rows = _process_player_ranked_data(player, rank_info, realm)
 
     # Snapshot + activity (no API calls -- refresh_player=False)
     update_snapshot_data(player_id, realm=realm, refresh_player=False)
@@ -440,6 +454,8 @@ def _enrich_player_parallel(player_id, realm: str):
             _fetch_ranked_account_info, int(player_id), realm=realm)
         ship_data = ship_future.result()
         account_data = rank_future.result()
+    if account_data is None:
+        account_data = RANK_FETCH_FAILED
 
     _enrich_player_from_bulk(
         player_id, realm,
@@ -545,12 +561,14 @@ def enrich_players(
                     "Poison rank batch [%s] — per-player fallback", realm.upper())
                 bulk_rank_data = _per_player_rank_fallback(chunk_player_ids, realm)
             elif rank_err:
-                # Rank is secondary — log and proceed with empty rank data
+                # Rank is secondary: enrich the rest, and leave every player's
+                # stored ranked history as it is.
                 log.warning(
                     "Transient rank bulk error '%s' [%s] — proceeding without rank",
                     rank_err, realm.upper(),
                 )
-                bulk_rank_data = {}
+                bulk_rank_data = {
+                    str(pid): RANK_FETCH_FAILED for pid in chunk_player_ids}
 
             # Process each player using pre-fetched data
             for player_id, name, wr, battles, _ in chunk:

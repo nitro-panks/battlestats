@@ -4971,6 +4971,31 @@
             "archive_on": [
                 "registry-replaced-by-the-gameparams-product-artifact"
             ]
+        },
+        "agents/runbooks/runbook-ranked-upstream-failure-wipe-2026-12-28.md": {
+            "kind": "runbook",
+            "status": "active",
+            "lifecycle": "dated-active",
+            "section": "operations",
+            "owner": "platform",
+            "aliases": [
+                "ranked tab not lit",
+                "ranked_json empty",
+                "No ranked data for",
+                "seasons/accountinfo 504",
+                "ranked history erased"
+            ],
+            "tags": [
+                "ranked",
+                "wargaming",
+                "upstream",
+                "failure-as-empty",
+                "enrichment",
+                "player-page"
+            ],
+            "archive_on": [
+                "ranked-writers-replaced-or-failure-typing-moved-into-the-api-client"
+            ]
         }
     }
 }
