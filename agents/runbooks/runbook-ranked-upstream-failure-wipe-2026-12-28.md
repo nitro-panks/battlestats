@@ -46,6 +46,8 @@ Failed `seasons/accountinfo/` calls per day, counted from the production journal
 | 2026-12-24 | 510 |
 | 2026-12-25 | 1,554 |
 | 2026-12-26 | 1,093 |
+| 2026-12-27 | 2,169 |
+| 2026-12-28 | 1,214 |
 
 Each failure on the single-player path erased one player's ranked summary. The journal does not
 reach back before 2026-12-24, so the onset is not established; the defect itself is as old as the
@@ -68,7 +70,9 @@ before the fix).
 
 A fix stops new erasures; it does not restore rows already erased. An erased row heals when its
 next ranked refresh lands on a healthy upstream: on a profile visit once the row is an hour old, or
-on the clan-roster hydration and enrichment cycles. No bulk backfill was run. To repair one player
+on the clan-roster hydration and enrichment cycles. No bulk backfill was run, and the number of
+rows still erased is not known: the one count attempted (explorer summaries with ranked seasons
+joined to an empty `ranked_json`) hit its own 25-second statement timeout. To repair one player
 by hand:
 
 ```bash
@@ -76,6 +80,14 @@ cd /opt/battlestats-server/current/server
 /opt/battlestats-server/venv/bin/python manage.py shell -c \
   "from warships.data import update_ranked_data; update_ranked_data(<player_id>, realm='<realm>')"
 ```
+
+## Validation (2026-12-28, release `20261228163023`)
+
+- The reporting account was refreshed by hand: 23 seasons, 861 battles, last season 1032; the
+  public `ranked_data` endpoint returns the same 23 rows.
+- 16 seconds after the deploy, a real upstream failure took the new path:
+  `Ranked fetch failed for <name> (<id>) [na]: keeping stored ranked data`.
+- Backend suite: 1,421 passed, 2 skipped.
 
 ## Reading the logs afterwards
 
