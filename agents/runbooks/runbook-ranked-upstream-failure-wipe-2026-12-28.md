@@ -156,6 +156,13 @@ the call in `try/except` and treat an exception as transient ("SKIP", `wg-fetch-
 task `status: error`), so no caller changed. Side effect: the observation poll logs a traceback per
 failed fetch, where it previously logged nothing.
 
-How often this bit in production was not measured.
+**Exception (v5.13.20): `INVALID_ACCOUNT_ID` still returns `{}`.** It is WG's definitive answer
+for a deleted account, and the poison-batch fallback relies on it resolving to "no ships" so the
+ID is marked `ENRICHMENT_EMPTY` and leaves the candidate queue. v5.13.19 raised on it too, which
+would have re-selected every poison ID on every pass; that was live for about 25 minutes.
+
+Measured after the v5.13.19 deploy: 58 `Per-player ship fallback failed` lines in the first six
+minutes, every one preceded by `504 SOURCE_NOT_AVAILABLE`, against 0 such lines in the hour
+before the deploy. Each of those was previously stored as an empty account.
 
 Tests: `server/warships/tests/test_ship_stats_upstream_failure.py`.

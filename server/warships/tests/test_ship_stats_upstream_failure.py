@@ -28,24 +28,40 @@ BATTLES = [{'ship_id': 1, 'pvp_battles': 10}]
 
 
 class FetchShipStatsTests(TestCase):
-    @patch('warships.api.ships._make_api_request', return_value=None)
+    @patch('warships.api.ships.make_api_request_typed',
+           return_value=(None, 'SOURCE_NOT_AVAILABLE'))
     def test_upstream_failure_raises(self, _req):
         with self.assertRaises(ShipStatsFetchFailed):
             _fetch_ship_stats_for_player(PID, realm='na')
 
-    @patch('warships.api.ships._make_api_request', return_value={})
+    @patch('warships.api.ships.make_api_request_typed', return_value=({}, None))
     def test_account_absent_from_response_is_empty(self, _req):
         self.assertEqual(_fetch_ship_stats_for_player(PID, realm='na'), {})
 
-    @patch('warships.api.ships._make_api_request', return_value={str(PID): None})
+    @patch('warships.api.ships.make_api_request_typed',
+           return_value=({str(PID): None}, None))
     def test_private_account_is_none(self, _req):
         self.assertIsNone(_fetch_ship_stats_for_player(PID, realm='na'))
 
-    @patch('warships.api.ships._make_api_request',
-           return_value={str(PID): [{'ship_id': 1}]})
+    @patch('warships.api.ships.make_api_request_typed',
+           return_value=({str(PID): [{'ship_id': 1}]}, None))
     def test_success_returns_rows(self, _req):
         self.assertEqual(
             _fetch_ship_stats_for_player(PID, realm='na'), [{'ship_id': 1}])
+
+
+    @patch('warships.api.ships.make_api_request_typed',
+           return_value=(None, 'INVALID_ACCOUNT_ID'))
+    def test_invalid_account_is_a_definitive_empty_not_a_failure(self, _req):
+        # A poison ID must still resolve to "no ships" so enrichment marks it
+        # EMPTY; raising would re-select it on every pass.
+        self.assertEqual(_fetch_ship_stats_for_player(PID, realm='na'), {})
+
+    @patch('warships.api.ships.make_api_request_typed',
+           return_value=(None, 'TRANSPORT_ERROR'))
+    def test_transport_error_raises(self, _req):
+        with self.assertRaises(ShipStatsFetchFailed):
+            _fetch_ship_stats_for_player(PID, realm='na')
 
 
 class ConsumersTreatFailureAsTransientTests(TestCase):
@@ -53,13 +69,15 @@ class ConsumersTreatFailureAsTransientTests(TestCase):
         Player.objects.create(
             name='lil_boots', player_id=PID, realm='na', battles_json=BATTLES)
 
-    @patch('warships.api.ships._make_api_request', return_value=None)
+    @patch('warships.api.ships.make_api_request_typed',
+           return_value=(None, 'SOURCE_NOT_AVAILABLE'))
     def test_per_player_fallback_marks_skip(self, _req):
         self.assertEqual(
             _per_player_ship_fallback([PID], 'na'), {str(PID): 'SKIP'})
 
     @patch('warships.api.players._make_api_request', return_value=None)
-    @patch('warships.api.ships._make_api_request', return_value=None)
+    @patch('warships.api.ships.make_api_request_typed',
+           return_value=(None, 'SOURCE_NOT_AVAILABLE'))
     def test_single_player_enrichment_leaves_battles_untouched(self, _ships, _acct):
         with self.assertRaises(ShipStatsFetchFailed):
             enrich._enrich_player_parallel(PID, 'na')

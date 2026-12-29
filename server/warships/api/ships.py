@@ -274,10 +274,16 @@ def _fetch_ship_stats_for_player(player_id: str, realm: str = DEFAULT_REALM) -> 
     }
     logging.info(
         f' ---> EXPENSIVE: Remote fetching all battle stats for player_id: {player_id}')
-    data = _make_api_request("ships/stats/", params, realm=realm)
-    if data is None:
+    data, error_code = make_api_request_typed("ships/stats/", params, realm=realm)
+    if error_code == "INVALID_ACCOUNT_ID":
+        # WG's definitive answer for a deleted or never-valid account, not a
+        # transient failure. Keep the old "no ships" reading so enrichment marks
+        # it EMPTY; raising here would re-select a poison ID on every pass.
+        return {}
+    if error_code is not None or data is None:
         raise ShipStatsFetchFailed(
-            f"ships/stats/ failed for player_id={player_id} realm={realm}")
+            f"ships/stats/ failed for player_id={player_id} realm={realm}: "
+            f"{error_code or 'no data'}")
 
     data_dict = {}
     try:
