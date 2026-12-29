@@ -254,14 +254,30 @@ def _fetch_efficiency_badges_for_player(player_id: int, realm: str = DEFAULT_REA
     return rows if isinstance(rows, list) else []
 
 
+class ShipStatsFetchFailed(RuntimeError):
+    """``ships/stats/`` did not complete (timeout, HTTP error, WG error payload)."""
+
+
 def _fetch_ship_stats_for_player(player_id: str, realm: str = DEFAULT_REALM) -> Dict:
-    """Fetch all competitive data for all ships for a given player_id."""
+    """Fetch all competitive data for all ships for a given player_id.
+
+    Returns the ships list, ``None`` for a private account (WG answers with a
+    null row), or ``{}`` when the account is absent from the response.
+
+    Raises ``ShipStatsFetchFailed`` when the request itself failed. It used to
+    return ``{}`` for that too, and callers stored the failure as a confirmed
+    empty account (``battles_json = []``, ENRICHMENT_EMPTY). Every caller
+    already treats an exception from this call as transient.
+    """
     params = {
         "account_id": player_id
     }
     logging.info(
         f' ---> EXPENSIVE: Remote fetching all battle stats for player_id: {player_id}')
     data = _make_api_request("ships/stats/", params, realm=realm)
+    if data is None:
+        raise ShipStatsFetchFailed(
+            f"ships/stats/ failed for player_id={player_id} realm={realm}")
 
     data_dict = {}
     try:

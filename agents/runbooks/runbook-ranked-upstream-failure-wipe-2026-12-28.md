@@ -99,10 +99,6 @@ cd /opt/battlestats-server/current/server
 
 - `seasons/shipstats/` failing during a ranked refresh still drops `top_ship_name` for that write.
   The season rows survive, so the tab stays lit.
-- `update_battle_data` (`server/warships/data.py`) writes `battles_json = []` when `ships/stats/`
-  returns nothing, including on a transient failure. Its log line says this is deliberate
-  ("recording empty battles_json to avoid re-selection"), so it was left alone; it is the same
-  class of defect on the most important payload and deserves its own decision.
 - Audited and already correct: achievements (`None` is handled) and player clan-battle seasons
   (failure is cached briefly, not persisted).
 
@@ -138,3 +134,28 @@ writer keeps the stored badges and does not stamp. Log line:
 `Efficiency badge fetch failed for <name> (<id>) [<realm>]: keeping stored badges`.
 
 Tests: `server/warships/tests/test_efficiency_upstream_failure_preserves_badges.py`.
+
+## Follow-up (v5.13.19): the plain ship-stats fetch had the same defect
+
+An earlier revision of this runbook said `update_battle_data` stores an empty battle list on a
+transient failure. **That was wrong**: it calls `_fetch_ship_stats_for_player_with_hidden`, which
+returns `None` on failure, and the writer returns without writing. Its "recording empty
+battles_json" branch runs only for a completed fetch with no ships.
+
+The gap was in the older `_fetch_ship_stats_for_player`, which returned `{}` for a failed request
+and for an account absent from the response alike. Consumers read `{}` as confirmed-empty:
+
+| Caller | Effect of a failed fetch before the fix |
+|---|---|
+| `_per_player_ship_fallback` (poison-batch fallback) | `{}` passed on as a ships payload; enrichment wrote `battles_json = []` and `ENRICHMENT_EMPTY` |
+| `_enrich_player_parallel` (`enrich_player_on_view_task`) | the same |
+| `record_observation_and_diff`, `record_ranked_observation_and_diff` | `{}` coerced to `[]` and recorded as an observation with no ships |
+
+The fetch now raises `ShipStatsFetchFailed` on a failed request. All five callers already wrapped
+the call in `try/except` and treat an exception as transient ("SKIP", `wg-fetch-failed-or-hidden`,
+task `status: error`), so no caller changed. Side effect: the observation poll logs a traceback per
+failed fetch, where it previously logged nothing.
+
+How often this bit in production was not measured.
+
+Tests: `server/warships/tests/test_ship_stats_upstream_failure.py`.
